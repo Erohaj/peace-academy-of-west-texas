@@ -163,8 +163,9 @@ const CAMPAIGN_STATUS: Record<EmailCampaign['status'], { label: string; classNam
  * from.
  *
  * Nobody builds this list. Triggers on the seven tables that collect an
- * address — RSVPs, paid tickets, donations, contact messages, volunteer
- * applications, event helper sign-ups and account profiles — write into
+ * address — account profiles, RSVPs (twice: the booking, and again when a
+ * ticket is paid for), donations, contact messages, volunteer applications,
+ * event helper sign-ups and signed volunteer documents — write into
  * `email_contacts` as those rows land, so an address is here seconds after
  * somebody uses the site, and it is here exactly once however many of those
  * things the same person did. "Add address" exists for the one somebody was
@@ -463,7 +464,15 @@ export const MailingAdmin: React.FC = () => {
       setTestSent(true);
     } catch (testError) {
       console.error('[PAWTX] Test send failed', testError);
-      setSendError('The test did not go out. Outbound mail may not be configured.');
+      // The thrown message names what actually went wrong — an unverified
+      // sender reads very differently from a missing key — and guessing
+      // "may not be configured" over the top of it sends somebody to check
+      // the one thing that is already fine.
+      setSendError(
+        testError instanceof Error && testError.message
+          ? testError.message
+          : 'The test did not go out. Outbound mail may not be configured.'
+      );
     } finally {
       setIsTesting(false);
     }
@@ -506,6 +515,12 @@ export const MailingAdmin: React.FC = () => {
     setTestSent(false);
     setProgress({ total: plannedCount ?? 0, sent: 0, failed: 0 });
 
+    // Declared out here because the `catch` reads it. Set from the progress
+    // callback, which `sendBroadcast` only reaches after a pass has come back
+    // carrying a campaign id, so it is the honest test of whether a campaign
+    // row exists — and whether the warning below applies at all.
+    let started = false;
+
     try {
       const result = await sendBroadcast(
         {
@@ -514,15 +529,32 @@ export const MailingAdmin: React.FC = () => {
           audience,
           audienceEmail: audience === 'single' ? audienceEmail.trim() : undefined
         },
-        setProgress
+        (passProgress) => {
+          started = true;
+          setProgress(passProgress);
+        }
       );
       setOutcome(result);
     } catch (broadcastError) {
       console.error('[PAWTX] Broadcast failed', broadcastError);
+
+      // Most of what lands here is a refusal from before anything was written:
+      // an audience with nobody in it, an address that is not on the list, a
+      // session that is no longer an admin's. Telling that admin the send
+      // "stopped partway" and that pressing Send again would write to people a
+      // second time is frightening, false, and talks them out of the retry
+      // that would have worked. The thrown message already says what happened,
+      // campaign id included where there is one.
+      const reason =
+        broadcastError instanceof Error && broadcastError.message
+          ? broadcastError.message
+          : 'The send could not be completed.';
+
       setSendError(
-        'The send stopped partway. The campaign below records how far it got — pressing Send ' +
-          'again starts a new campaign, which would write a second time to everyone who has ' +
-          'already received this one.'
+        started
+          ? `${reason} Because the send had already begun, pressing Send again starts a *new* ` +
+            'campaign, which would write a second time to everyone who has already received this one.'
+          : reason
       );
     } finally {
       setIsSending(false);

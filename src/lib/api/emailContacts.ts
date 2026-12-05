@@ -418,8 +418,8 @@ export async function sendBroadcast(
 export async function sendBroadcastTest(input: {
   subject: string;
   body: string;
-}): Promise<void> {
-  const { error } = await requireSupabase().functions.invoke<BroadcastResponse>('send-broadcast', {
+}): Promise<BroadcastResponse> {
+  const { data, error } = await requireSupabase().functions.invoke<BroadcastResponse>('send-broadcast', {
     body: {
       subject: input.subject,
       body: input.body,
@@ -431,4 +431,51 @@ export async function sendBroadcastTest(input: {
   });
 
   if (error) throw await describeFunctionError(error);
+
+  // A message Resend refused still comes back HTTP 200. `invoke` sets `error`
+  // only when the call itself failed, and the call succeeded — the function
+  // answered with the campaign's own verdict, `status: 'failed'` and `sent: 0`.
+  // Reading `error` alone was how "Test sent" appeared on screen for a letter
+  // that had been rejected, which is the single worst claim this screen can
+  // make: the entire purpose of a test send is to find out whether mail works,
+  // and a test that always says yes answers the question wrongly in exactly
+  // the case somebody ran it for.
+  if (!data || data.sent < 1) {
+    throw new Error(
+      data?.status === 'failed'
+        ? 'Resend refused the test message. The usual cause is MAIL_FROM naming a sender whose ' +
+          'domain is not verified. The campaign in the history below carries the reason.'
+        : 'The test message did not go out.'
+    );
+  }
+
+  return data;
+}
+
+/** What the unsubscribe endpoint says happened. */
+export type UnsubscribeOutcome = 'done' | 'already' | 'unknown' | 'broken';
+
+/**
+ * Takes one address off the list, from the public page a letter links to.
+ *
+ * Called by a visitor with no session, which is why it goes through the
+ * `email-unsubscribe` function (deployed `--no-verify-jwt`) rather than
+ * through PostgREST: `email_contacts` has no anon policy and
+ * `unsubscribe_email_contact` is granted to the service role alone. Asking for
+ * JSON is what makes the function answer with a verdict instead of a page —
+ * Supabase will not let a function serve HTML, which is the whole reason this
+ * page exists on pawtx.org at all.
+ *
+ * Never called on page load. A mail client's link scanner fetches every URL in
+ * a message, so leaving the list is something the reader does, not something
+ * their inbox does on their behalf.
+ */
+export async function unsubscribeByToken(token: string): Promise<UnsubscribeOutcome> {
+  const { data, error } = await requireSupabase().functions.invoke<{ outcome: UnsubscribeOutcome }>(
+    'email-unsubscribe',
+    { body: { token }, headers: { Accept: 'application/json' } }
+  );
+
+  if (error) throw error;
+  return data?.outcome ?? 'broken';
 }

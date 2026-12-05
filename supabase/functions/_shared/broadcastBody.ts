@@ -148,7 +148,16 @@ export interface BroadcastCopyInput {
   body: string;
   language: ContactLanguage;
   fullName: string | null;
-  unsubscribeUrl: string;
+  /**
+   * The page a reader is sent to, on the organisation's own site.
+   *
+   * Not the Edge Function URL. Supabase rewrites an HTML response from a
+   * function to `text/plain`, so that address shows somebody the markup
+   * instead of a button; the function URL belongs in the List-Unsubscribe
+   * header, where only a mail client reads it. See the note in
+   * supabase/functions/email-unsubscribe/index.ts.
+   */
+  unsubscribePageUrl: string;
 }
 
 export interface BroadcastCopy {
@@ -184,7 +193,7 @@ export function renderBroadcast(input: BroadcastCopyInput): BroadcastCopy {
         ${paragraphsToHtml(body)}
         <p style="font-size:12px;color:#5A5A5A;line-height:1.6;margin:28px 0 0;">
           ${escapeHtml(footer.why)}<br />
-          <a href="${escapeHtml(input.unsubscribeUrl)}" style="color:#A64D32;">${escapeHtml(
+          <a href="${escapeHtml(input.unsubscribePageUrl)}" style="color:#A64D32;">${escapeHtml(
             footer.action
           )}</a>
         </p>
@@ -200,7 +209,7 @@ export function renderBroadcast(input: BroadcastCopyInput): BroadcastCopy {
     '',
     '--',
     footer.why,
-    `${footer.action}: ${input.unsubscribeUrl}`,
+    `${footer.action}: ${input.unsubscribePageUrl}`,
     '',
     'Peace Academy of West Texas - 3411 Brentwood Dr, Odessa, TX 79762',
     '501(c)(3) non-profit - Engaging Minds, Building Community'

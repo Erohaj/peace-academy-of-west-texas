@@ -261,7 +261,11 @@ export type ActiveTab =
   // Reached by scanning the QR on a certificate, not from the navigation. The
   // visitor is a school registrar or a court officer checking somebody else's
   // document, so it is deliberately absent from the menu.
-  | 'verify';
+  | 'verify'
+  // Reached from the unsubscribe link in a broadcast, and likewise absent from
+  // the menu. It lives on the site rather than on the Edge Function because
+  // Supabase serves a function's HTML as text/plain; see UnsubscribePage.tsx.
+  | 'unsubscribe';
 
 /** Loading state for anything fetched from Supabase. */
 export type DataStatus = 'idle' | 'loading' | 'ready' | 'error';

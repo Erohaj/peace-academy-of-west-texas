@@ -158,6 +158,34 @@ Deno.serve(async (req) => {
 
   const token = await readToken(req);
 
+  /**
+   * Whether the caller wants an answer rather than a page.
+   *
+   * This exists because Supabase's gateway will not let an Edge Function serve
+   * HTML. Whatever `Content-Type` the code sets, a response from
+   * `*.supabase.co/functions/v1/...` comes back as `text/plain` alongside
+   * `X-Content-Type-Options: nosniff` and `Content-Security-Policy:
+   * default-src 'none'; sandbox` — deliberate, so that nobody hosts a phishing
+   * page on the platform's own domain. Verified against the deployed function
+   * on 2026-12-05: the markup below arrives at the browser as text and the
+   * person sees tags instead of a button.
+   *
+   * So the page a human reads lives on pawtx.org, where the site is static on
+   * its own origin and nothing rewrites it, and it talks to this endpoint for
+   * the one thing it cannot do itself — `unsubscribe_email_contact` is granted
+   * to the service role alone. The HTML paths below stay for the two callers
+   * that are not that page: a mail client POSTing RFC 8058's one-click body,
+   * which renders nothing, and somebody who opens this URL directly, who gets
+   * a plain-text answer that is still a true and readable one.
+   */
+  const wantsJson = (req.headers.get('accept') ?? '').includes('application/json');
+
+  const jsonReply = (outcome: string, language: ContactLanguage = 'en', status = 200) =>
+    new Response(JSON.stringify({ outcome, language }), {
+      status,
+      headers: { ...UNSUBSCRIBE_CORS, 'Content-Type': 'application/json' }
+    });
+
   // A link scanner's GET (or HEAD) gets the form and nothing else happens.
   // Whether the token matches a contact is deliberately not checked here, so
   // the page turns only on the shape of the string in the URL and never on
@@ -175,7 +203,7 @@ Deno.serve(async (req) => {
 
   // Refused before it reaches Postgres, which would raise 22P02 for anything
   // that is not a uuid — and the neutral page is the answer to that anyway.
-  if (!token) return htmlPage(UNKNOWN, 'en');
+  if (!token) return wantsJson ? jsonReply('unknown') : htmlPage(UNKNOWN, 'en');
 
   const admin = createClient(
     Deno.env.get('SUPABASE_URL')!,
@@ -190,7 +218,7 @@ Deno.serve(async (req) => {
 
   if (error) {
     console.error('[PAWTX] Unsubscribe failed', error);
-    return htmlPage(BROKEN, 'en', { status: 500 });
+    return wantsJson ? jsonReply('broken', 'en', 500) : htmlPage(BROKEN, 'en', { status: 500 });
   }
 
   // No rows means no contact carries that token, and that gets the same page as
@@ -198,10 +226,13 @@ Deno.serve(async (req) => {
   // a lone object is accepted too rather than being read as "not found".
   const rows = Array.isArray(data) ? data : data ? [data] : [];
   const row = rows[0];
-  if (!row) return htmlPage(UNKNOWN, 'en');
+  if (!row) return wantsJson ? jsonReply('unknown') : htmlPage(UNKNOWN, 'en');
 
   const language: ContactLanguage = row.language === 'es' ? 'es' : 'en';
-  return htmlPage(row.already ? ALREADY : DONE, language);
+
+  return wantsJson
+    ? jsonReply(row.already ? 'already' : 'done', language)
+    : htmlPage(row.already ? ALREADY : DONE, language);
 });
 
 /**

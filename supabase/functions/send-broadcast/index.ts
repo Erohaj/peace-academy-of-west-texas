@@ -36,12 +36,14 @@ import type { ContactLanguage } from '../_shared/broadcastBody.ts';
  * That is also what makes a retry after any failure safe — a row that was sent
  * is no longer pending, so nothing can send it twice.
  *
- * And it must not become an open relay. A stolen admin session is a real
- * threat for a volunteer-run organisation, and "send this subject and body to
- * this address from the charity's verified domain" is exactly what a spammer
- * wants. The `single` audience therefore only accepts an address already on
- * the list; the one exception is `test: true`, which ignores the requested
- * recipient entirely and mails the caller's own address.
+ * The `single` audience only accepts an address already on the list, and
+ * `test: true` ignores the requested recipient entirely and mails the caller's
+ * own address. Do not read more into that than it carries: it is not a wall
+ * against a stolen admin session, because whoever holds one can already mail
+ * the whole list, and can add any address to it through
+ * `admin_add_email_contact`. What it buys is that a slip in this screen
+ * cannot mail a stranger, and that every address a broadcast reaches is a row
+ * with a source and a date behind it. The session is the boundary.
  *
  * Deploy normally (JWT verification on) — see above for why that is a
  * convenience rather than the boundary.
@@ -72,9 +74,15 @@ const BATCH_SIZE = 100;
  *
  * PostgREST caps a response at the project's `max-rows` (1000 on a hosted
  * Supabase project), so asking for more than this quietly returns this many
- * anyway. Ten batches is already more than the 45-second budget will get
- * through, so the cap costs nothing and keeps the whole slice in memory, where
- * the batch ordinal can be reasoned about.
+ * anyway: the cap is really that limit, written down.
+ *
+ * It does cost something, and the earlier claim here that it did not was
+ * arithmetic that does not hold. Ten batches is ten paced Resend requests —
+ * 200 ms apart — plus ten upserts, a few seconds against a 45-second budget,
+ * so an invocation could comfortably do several times this. A list beyond a
+ * thousand therefore takes more passes than it needs to. That is an acceptable
+ * price for reading the queue once per invocation, in one order, which is what
+ * `batchIdempotencyKey` needs to reproduce a batch; it is not a free one.
  */
 const MAX_PENDING_PER_CALL = 1000;
 
@@ -168,6 +176,12 @@ interface PendingRecipient {
     full_name: string | null;
     language: string | null;
     unsubscribe_token: string;
+    // Read again here, not only in `fetchAudience`. The audience is resolved
+    // once, when the queue is written; a campaign of a few thousand takes
+    // several passes, and an unsubscribe arriving from the footer of this very
+    // mailing during them has to stop the rest of it.
+    subscribed: boolean;
+    bounced_at: string | null;
   } | null;
 }
 
@@ -621,7 +635,7 @@ async function deliverPending(
   const { data, error } = await admin
     .from('email_campaign_recipients')
     .select(
-      'id, email, contact_id, contact:email_contacts ( full_name, language, unsubscribe_token )'
+      'id, email, contact_id, contact:email_contacts ( full_name, language, unsubscribe_token, subscribed, bounced_at )'
     )
     .eq('campaign_id', campaign.id)
     .eq('status', 'pending')
@@ -676,15 +690,35 @@ async function sendBatch(
 ): Promise<boolean> {
   const sendable: PendingRecipient[] = [];
   const orphaned: PendingRecipient[] = [];
+  const withdrawn: PendingRecipient[] = [];
 
   for (const recipient of slice) {
-    // A test send may legitimately have no contact row behind it. Outside a
-    // test, no contact means the address was deleted from the list after this
+    // A test send may legitimately have no contact row behind it.
+    if (campaign.is_test) {
+      sendable.push(recipient);
+      continue;
+    }
+
+    // No contact means the address was deleted from the list after this
     // campaign was queued — so either the person asked or an admin did, and
     // the one thing not to do is send them a bulk message whose unsubscribe
     // link cannot work.
-    if (recipient.contact || campaign.is_test) sendable.push(recipient);
-    else orphaned.push(recipient);
+    if (!recipient.contact) {
+      orphaned.push(recipient);
+      continue;
+    }
+
+    // Opted out, or marked as bouncing, since the queue was written. The
+    // audience filter ran once at that moment and cannot know about this; a
+    // long campaign carries its own unsubscribe link, so the people most
+    // likely to be caught here are the ones acting on this very mailing.
+    // Honouring that promptly is the whole promise the footer makes.
+    if (!recipient.contact.subscribed || recipient.contact.bounced_at) {
+      withdrawn.push(recipient);
+      continue;
+    }
+
+    sendable.push(recipient);
   }
 
   if (orphaned.length > 0) {
@@ -700,10 +734,30 @@ async function sendBatch(
     );
   }
 
+  if (withdrawn.length > 0) {
+    await markRecipients(
+      admin,
+      withdrawn.map((recipient) => ({
+        id: recipient.id,
+        campaign_id: campaign.id,
+        email: recipient.email,
+        status: 'failed',
+        error: 'Unsubscribed, or marked as bouncing, after this campaign was queued'
+      }))
+    );
+  }
+
   if (sendable.length === 0) return false;
 
   const items = sendable.map((recipient) => buildMessage(campaign, recipient));
-  const key = await batchIdempotencyKey(campaign.id, sendable);
+  // Keyed on the whole slice, not on `sendable`. The slice is a fixed window
+  // over a list read in a fixed order, so it is the same on every pass;
+  // `sendable` is not, because a contact deleted or unsubscribed between two
+  // passes drops out of it. Keying on the smaller set would change the key for
+  // the ninety-nine people whose membership never changed, and a changed key
+  // is a second delivery — the exact failure this key exists to prevent,
+  // reintroduced by the one event most likely to happen during a long send.
+  const key = await batchIdempotencyKey(campaign.id, slice);
 
   let attempt = 0;
   while (true) {
@@ -859,7 +913,7 @@ async function sendIndividually(
         providerId = null;
       }
 
-      await markRecipients(admin, [
+      const recorded = await markRecipients(admin, [
         {
           id: recipient.id,
           campaign_id: campaign.id,
@@ -869,6 +923,24 @@ async function sendIndividually(
           sent_at: new Date().toISOString()
         }
       ]);
+
+      // Same rule as the batch path: a letter that went out and could not be
+      // written down stops the campaign. This row's key is
+      // `<campaign>:<recipient id>` and does not move, so the next pass
+      // replays rather than delivers — but only while Resend still remembers
+      // the key, which is 24 hours. Carrying on would spend that window
+      // sending the rest instead of recording this one.
+      if (!recorded) {
+        await noteCampaignError(
+          admin,
+          campaign.id,
+          'A message was accepted by Resend but could not be recorded; the campaign stopped ' +
+            'so the next attempt can record it. Resume it today — the no-duplicate guarantee ' +
+            'expires after 24 hours.'
+        );
+        return true;
+      }
+
       continue;
     }
 
@@ -906,14 +978,18 @@ async function sendIndividually(
 function buildMessage(campaign: CampaignRow, recipient: PendingRecipient): Record<string, unknown> {
   const contact = recipient.contact;
   const language: ContactLanguage = contact?.language === 'es' ? 'es' : 'en';
-  const unsubscribeUrl = buildUnsubscribeUrl(contact?.unsubscribe_token ?? crypto.randomUUID());
+  // One token, two addresses for it: the header's, which a mail client POSTs,
+  // and the footer's, which a person clicks. See both builders for why they
+  // cannot be the same URL.
+  const token = contact?.unsubscribe_token ?? crypto.randomUUID();
+  const unsubscribeUrl = buildUnsubscribeUrl(token);
 
   const copy = renderBroadcast({
     subject: campaign.subject,
     body: campaign.body,
     language,
     fullName: contact?.full_name ?? null,
-    unsubscribeUrl
+    unsubscribePageUrl: buildUnsubscribePageUrl(token)
   });
 
   return {
@@ -937,17 +1013,40 @@ function buildMessage(campaign: CampaignRow, recipient: PendingRecipient): Recor
 }
 
 /**
- * The address a reader is sent to in order to leave the list.
+ * The machine address: what goes in the `List-Unsubscribe` header, and what a
+ * mail client POSTs for RFC 8058 one-click. Nothing renders it, so it does not
+ * matter that the platform serves this endpoint as `text/plain`.
  *
- * `UNSUBSCRIBE_URL_BASE` exists so the link can move behind a nicer hostname
- * later without re-sending anything; the default is the function's own URL,
- * which is where it lives today.
+ * `UNSUBSCRIBE_URL_BASE` exists so the endpoint can move behind a nicer
+ * hostname later without re-sending anything; the default is the function's
+ * own URL, which is where it lives today.
  */
 function buildUnsubscribeUrl(token: string): string {
   const base =
     Deno.env.get('UNSUBSCRIBE_URL_BASE') ??
     `${Deno.env.get('SUPABASE_URL')}/functions/v1/email-unsubscribe`;
   return `${base}?token=${encodeURIComponent(token)}`;
+}
+
+/**
+ * The human address: the link a reader actually clicks, on the organisation's
+ * own site.
+ *
+ * These are two different URLs on purpose. Supabase's gateway rewrites an HTML
+ * response from an Edge Function to `text/plain` with `nosniff`, so the
+ * function's own address shows a person the markup rather than a page with a
+ * button — fine for a mail client, useless for the reader. pawtx.org is static
+ * on its own origin, nothing rewrites it, and `?unsubscribe=<token>` is read
+ * there exactly like `?verify=` and `?donation=` already are.
+ *
+ * `SITE_URL` must match the deployed site. Point it somewhere stale and every
+ * unsubscribe link in every letter sent from then on is dead, which is both
+ * the thing CAN-SPAM requires to work and the thing a reader does instead of
+ * pressing "spam" — so it is worth checking at the same moment as MAIL_FROM.
+ */
+function buildUnsubscribePageUrl(token: string): string {
+  const site = (Deno.env.get('SITE_URL') ?? 'https://pawtx.org').replace(/\/+$/, '');
+  return `${site}/?unsubscribe=${encodeURIComponent(token)}`;
 }
 
 interface ResendResult {
@@ -1083,6 +1182,14 @@ async function settleCampaign(
     status = sent > 0 ? 'sent' : 'failed';
     patch.status = status;
     patch.finished_at = new Date().toISOString();
+
+    // A campaign that recovered must stop reporting the thing it recovered
+    // from. `last_error` is written by a pass that gave up — "100 recipients
+    // are still queued" — and if a later pass delivers them, that sentence is
+    // no longer true of anything. Left standing it tells an admin a finished
+    // send is missing a hundred people, which is the kind of false alarm that
+    // ends with somebody pressing Send a second time.
+    if (status === 'sent') patch.last_error = null;
   }
 
   const { error } = await admin.from('email_campaigns').update(patch).eq('id', campaign.id);

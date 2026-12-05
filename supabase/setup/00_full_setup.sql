@@ -4804,9 +4804,13 @@ comment on column public.email_contacts.subscribed is
 comment on column public.email_contacts.unsubscribe_token is
   'The only credential the one-click unsubscribe footer carries. Not writable from the browser (see the column grant below) — rewriting it would break the unsubscribe link in mail already sitting in somebody''s inbox.';
 
--- What a broadcast reads: subscribed addresses, most recently seen first.
--- Partial on `subscribed`, because the unsubscribed rows are never a send
--- target and are the part of this table that only grows.
+-- What the admin list screen reads: addresses most recently seen first. NOT
+-- what a broadcast reads — `fetchAudience` orders by `email`, deliberately,
+-- because the idempotency key of a batch is reproduced from a fixed order and
+-- `last_seen_at` moves under a running campaign every time somebody books
+-- something. Partial on `subscribed`, so it serves that screen's default and
+-- its "Subscribed" filter rather than the unsubscribed rows, which are the
+-- part of this table that only grows.
 create index if not exists email_contacts_last_seen_idx
   on public.email_contacts (last_seen_at desc)
   where subscribed;
@@ -4953,12 +4957,20 @@ revoke insert, delete on public.email_campaign_recipients from anon, authenticat
 -- out of the browser's reach — the same mechanism that stops a user setting
 -- their own profiles.role.
 --
--- `email` is the one that matters most, and the reason is not obvious: the
--- send-broadcast function refuses audience 'single' for an address that is not
--- already in email_contacts, and that check is the only thing standing between
--- a stolen admin session and an open relay sending from the organisation's
--- verified domain. If an admin could rewrite `email` on an existing row, the
--- check would be satisfiable for any address in the world.
+-- `email` is the one that matters most. send-broadcast refuses audience
+-- 'single' for an address that is not already in email_contacts, and a
+-- rewritable `email` column would satisfy that check for any address in the
+-- world, silently, on a row that already looks legitimate.
+--
+-- Be clear about what that check is and is not. It is not a boundary against
+-- a stolen admin session: whoever holds one can already mail all of this
+-- list, and can put a new address on it through admin_add_email_contact,
+-- which is SECURITY DEFINER and exists precisely so staff can add the address
+-- somebody handed them on paper. What the check does is keep a mistake narrow
+-- and keep the audit trail honest — every address a broadcast reaches is a
+-- row somebody can point at, with a source and a date. The boundary is the
+-- admin session itself, which is why `profiles.role` is settable only from
+-- the dashboard and never from the client.
 -- `unsubscribe_token` is the other: it is the credential in every footer
 -- already delivered, and rewriting it would quietly break the unsubscribe link
 -- in mail somebody received last week.
@@ -4970,14 +4982,15 @@ revoke update on public.email_contacts from anon, authenticated;
 grant update (full_name, language, subscribed, unsubscribed_at, note, bounced_at)
   on public.email_contacts to authenticated;
 
--- INSERT goes too, and for a reason the column grant above does not reach: an
--- admin talking to PostgREST directly could insert a row carrying any address
--- in the world, which satisfies the "already on the list" test in
--- send-broadcast just as well as a real one. That test is the only thing
--- standing between a stolen admin session and an open relay sending from the
--- organisation's verified domain, and it is exactly as narrow as the set of
--- ways a row can arrive. Making `email` unwritable while leaving INSERT open
--- would have closed the second-cheapest route and left the cheapest.
+-- INSERT goes too, so that every address on this list arrives one of two
+-- ways: a capture trigger, or admin_add_email_contact. That is not a security
+-- boundary — the RPC will add whatever an admin asks it to, and the comment
+-- above says why that is the intended design — it is a bottleneck, and the
+-- value of a bottleneck is that `sources` always means something. A row
+-- inserted straight through PostgREST could carry any `sources` array its
+-- author liked, including one claiming the person RSVP'd to an event they
+-- have never heard of, which is the record this organisation would be relying
+-- on if somebody ever asked why they were emailed.
 --
 -- Nothing legitimate loses a path: every address arrives through a capture
 -- trigger or through admin_add_email_contact, both SECURITY DEFINER and so

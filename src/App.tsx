@@ -44,6 +44,13 @@ const VolunteerPortal = lazy(() =>
 );
 
 // Reached only by scanning the QR code on a printed certificate.
+// Lazy for the same reason as the three above, and more so: this one is
+// reached by people who are leaving, from a link in one mailing. Nobody
+// reading the home page should download it.
+const UnsubscribePage = lazy(() =>
+  import('./components/UnsubscribePage').then((module) => ({ default: module.UnsubscribePage }))
+);
+
 const CertificateVerify = lazy(() =>
   import('./components/CertificateVerify').then((module) => ({ default: module.CertificateVerify }))
 );
@@ -81,6 +88,16 @@ export const App: React.FC = () => {
     typeof window === 'undefined'
       ? null
       : new URLSearchParams(window.location.search).get('verify')
+  );
+
+  // ?unsubscribe=<token> — read once, like the one above, and for the same
+  // reason. The token is not acted on here: the page it opens waits for the
+  // reader to press a button, because a mail client's link scanner fetches
+  // every URL in a message and must not be able to empty the list.
+  const [unsubscribeRequest] = useState(() =>
+    typeof window === 'undefined'
+      ? null
+      : new URLSearchParams(window.location.search).get('unsubscribe')
   );
 
   // ?event=<id> — the address the share button hands out. Read during render
@@ -145,6 +162,13 @@ export const App: React.FC = () => {
   useEffect(() => {
     if (verifyRequest) setActiveTab('verify');
   }, [verifyRequest, setActiveTab]);
+
+  // ?unsubscribe=<token> — the link in the footer of a broadcast. Same shape
+  // as ?verify= and for the same reason: it is pasted, forwarded and clicked
+  // from a mail client, so it has to survive being handled as plain text.
+  useEffect(() => {
+    if (unsubscribeRequest) setActiveTab('unsubscribe');
+  }, [unsubscribeRequest, setActiveTab]);
 
   /**
    * Opens the event a shared link asked for.
@@ -232,7 +256,7 @@ export const App: React.FC = () => {
     // 'verify' is addressed by ?verify=..., not by a fragment. Writing #verify
     // would put a tab in the URL that the reader above does not recognise —
     // it is not in LINKABLE_TABS — so going back would land on home instead.
-    if (activeTab === 'verify') return;
+    if (activeTab === 'verify' || activeTab === 'unsubscribe') return;
 
     const target =
       activeTab === 'home'
@@ -274,6 +298,8 @@ export const App: React.FC = () => {
         return `${t('footer.adminPanel')} | ${SITE_NAME}`;
       case 'verify':
         return `${t('common.verifyTab')} | ${SITE_NAME}`;
+      case 'unsubscribe':
+        return `Unsubscribe | ${SITE_NAME}`;
       case 'home':
       default:
         return SITE_TITLE;
@@ -385,6 +411,10 @@ export const App: React.FC = () => {
 
           {activeTab === 'verify' &&
             lazyTab(<CertificateVerify initialNumber={verifyRequest ?? undefined} />)}
+
+          {activeTab === 'unsubscribe' &&
+            unsubscribeRequest &&
+            lazyTab(<UnsubscribePage token={unsubscribeRequest} />)}
 
           {activeTab === 'admin' && lazyTab(<AdminPanel />)}
         </ErrorBoundary>

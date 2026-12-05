@@ -86,9 +86,17 @@ here that authenticates an *admin*: the caller's `Authorization` header is
 handed to an anon-key client, `auth.getUser()` establishes who they are, and
 `is_admin()` decides whether they may send. Only then does a second,
 service-role client do any writing. The `single` audience may only target an
-address that is already in `email_contacts`, so a stolen admin session cannot
-be turned into a mail relay pointed anywhere on the internet. The one exception
-is the test send, which forces the recipient to the caller's own address.
+address already in `email_contacts`, and the test send forces the recipient to
+the caller's own address.
+
+Do not over-read that last part. It is not a wall against a stolen admin
+session: whoever holds one can mail all 103 people on the list, and can add a
+new address to it through `admin_add_email_contact`, which exists so staff can
+enter the address somebody handed them on paper. What the rule buys is that a
+slip on this screen cannot mail a stranger, and that every address a broadcast
+reaches is a row with a source and a date behind it. **The admin session is
+the boundary** — which is why `profiles.role` is set from the Supabase
+dashboard and never from the site.
 
 ## 1. Read the SQL first
 
@@ -149,10 +157,12 @@ Three of the four are already set on the hosted project from the donation and
 contact-form work. Confirm rather than assume — a secret is read at runtime, so
 a wrong one does not fail until a send does.
 
-- [ ] `RESEND_API_KEY` — without it `sendEmail` logs and returns `false`
-      instead of throwing, so a broadcast completes with every recipient
-      recorded as `failed` and nothing in anybody's inbox. The campaign row is
-      where that shows up.
+- [ ] `RESEND_API_KEY` — without it `send-broadcast` refuses the request with
+      503 "Email is not configured on the server yet" **before** it opens a
+      campaign, so there is no campaign row to look at: the evidence is the
+      error in the panel and the function log. (The log-and-return-`false`
+      behaviour of `sendEmail` belongs to the RSVP, contact and receipt
+      functions; this one talks to Resend directly and checks the key itself.)
 - [ ] `MAIL_FROM` — the verified sender, e.g. `PAWTX <info@pawtx.org>`. **This
       is the one that matters most for a broadcast and the one least proven
       here.** Resend will not send from a domain it has not verified; with
@@ -175,8 +185,22 @@ a wrong one does not fail until a send does.
       `paowtx@gmail.com`. Nothing breaks when it is missing; it is wrong when
       it is stale, and a reply to a newsletter is exactly the message an
       organisation cannot afford to lose.
-- [ ] `UNSUBSCRIBE_URL_BASE` — **optional and new.** Left unset, the
-      unsubscribe link is built from the platform's own `SUPABASE_URL` plus
+- [ ] `SITE_URL` — where the public site lives; defaults to
+      `https://pawtx.org`, which is correct today. This is the link a **reader**
+      clicks: `<SITE_URL>/?unsubscribe=<token>`, handled by the site exactly as
+      `?verify=` and `?donation=` already are.
+
+      It is a separate address from the one below, and the reason is worth
+      knowing before somebody "simplifies" it back. Supabase's gateway refuses
+      to let an Edge Function serve HTML — whatever `Content-Type` the code
+      sets, the response arrives as `text/plain` with `nosniff` and a `sandbox`
+      CSP, so that nobody hosts a phishing page on the platform's domain.
+      Verified against the live function on 2026-12-05. Point the reader's link
+      at the function and they are shown raw markup instead of a button.
+      Machines are unaffected, so the header below still points there.
+- [ ] `UNSUBSCRIBE_URL_BASE` — **optional.** This is the *machine* address: the
+      `List-Unsubscribe` header, which a mail client POSTs for one-click. Left
+      unset it is built from the platform's own `SUPABASE_URL` plus
       `/functions/v1/email-unsubscribe`, which works. Set it only if that
       endpoint is ever fronted by a friendlier address, and get it right the
       first time: the URL is baked into every message already delivered, and a
@@ -336,11 +360,16 @@ starting a new campaign would mail the people who already received it.
 accepted but the function died before recording; Resend forgets those keys
 after 24 hours. Finish a campaign the same day.
 
-**One bad address does not block a campaign.** A batch that comes back non-2xx
-is retried one message at a time through the single-send endpoint, so the
-failure is recorded against the recipient it belongs to. Resend does not
-document what it does with a batch containing one invalid item, which is why
-the fallback exists rather than being trusted away.
+**One bad address does not block a campaign — but only a rejection falls back.**
+A batch Resend *rejects* (a 4xx that is not 429) is retried one message at a
+time through the single-send endpoint, so the failure is recorded against the
+recipient it belongs to. Resend does not document what it does with a batch
+containing one invalid item, which is why that fallback exists rather than
+being trusted away. A 429, any 5xx, or a request that never got an answer is
+treated as transient instead: it says nothing about any particular address, so
+nobody is marked `failed` and the whole batch stays queued for the next pass.
+A `failed` row is final and nothing retries it, which is why that distinction
+is worth keeping.
 
 **There is no scheduling, no templates, no open or click tracking, and no
 segmentation beyond the five audiences.** The message body is plain text —
