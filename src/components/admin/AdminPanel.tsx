@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ShieldAlert, CalendarDays, Image as ImageIcon, Inbox, Mail, HeartHandshake, HandHeart, ClipboardList, Award, Users } from 'lucide-react';
+import { ShieldAlert, CalendarDays, Image as ImageIcon, Inbox, Mail, HeartHandshake, HandHeart, ClipboardList, Award, Users, Send } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import { EventsAdmin } from './EventsAdmin';
 import { GalleryAdmin } from './GalleryAdmin';
@@ -9,6 +9,7 @@ import { EventVolunteersAdmin } from './EventVolunteersAdmin';
 import { ApplicationsAdmin } from './ApplicationsAdmin';
 import { CertificatesAdmin } from './CertificatesAdmin';
 import { SubmissionsAdmin } from './SubmissionsAdmin';
+import { MailingAdmin } from './MailingAdmin';
 import { fetchUnhandledMessageCount } from '../../lib/api/admin';
 
 type AdminSection =
@@ -20,6 +21,7 @@ type AdminSection =
   | 'gallery'
   | 'rsvps'
   | 'messages'
+  | 'mailing'
   | 'donations';
 
 /**
@@ -107,6 +109,11 @@ export const AdminPanel: React.FC = () => {
         // a hundred rows, and nothing anywhere said it was there.
         { id: 'rsvps' as const, label: 'RSVPs', icon: Inbox, badge: 0 },
         { id: 'messages' as const, label: 'Messages', icon: Mail, badge: unhandled },
+        // Below Messages because it is the other half of the same subject —
+        // mail this organisation sends rather than mail it receives — and
+        // because the two screens share an inbox in anyone's head. No badge:
+        // nothing on this list is ever waiting for an answer.
+        { id: 'mailing' as const, label: 'Mailing List', icon: Send },
         { id: 'donations' as const, label: 'Donations', icon: HeartHandshake, badge: 0 }
       ],
     [unhandled]
@@ -202,6 +209,7 @@ export const AdminPanel: React.FC = () => {
             {section === 'messages' && (
               <SubmissionsAdmin view="messages" onMessagesChanged={refreshUnhandled} />
             )}
+            {section === 'mailing' && <MailingAdmin />}
             {section === 'donations' && <SubmissionsAdmin view="donations" />}
           </div>
 

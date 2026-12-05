@@ -10,7 +10,8 @@ with pawtx_tables(name) as (
          ('shifts'), ('shift_signups'), ('donations'), ('contact_messages'),
          ('service_log'), ('legal_documents'), ('legal_document_versions'),
          ('volunteer_applications'), ('document_signatures'), ('volunteer_certificates'),
-         ('rate_limit_hits'), ('event_volunteers')
+         ('rate_limit_hits'), ('event_volunteers'),
+         ('email_contacts'), ('email_campaigns'), ('email_campaign_recipients')
 ),
 -- Таблицы с персональными данными: заявки, подписи, часы, сертификаты, RSVP,
 -- донаты, обращения. Ни у одной не должно быть политики для роли anon —
@@ -20,19 +21,26 @@ with pawtx_tables(name) as (
 -- таблицы политик нет вообще. Пишет и читает её только Edge Function с
 -- service-role ключом, который RLS обходит, так что включённый RLS без
 -- политик — это и есть «никому, кроме сервера».
+--
+-- Три таблицы рассылки — самый чувствительный случай из всех. email_contacts
+-- это адреса и имена всех, кто вообще когда-либо связывался с организацией, в
+-- одном месте и без привязки к событию; политика для anon выгрузила бы весь
+-- список целиком одним запросом. В email_campaigns и email_campaign_recipients
+-- лежит, кому и что было отправлено.
 private_tables(name) as (
   values ('profiles'), ('rsvps'), ('donations'), ('contact_messages'),
          ('shift_signups'), ('service_log'), ('volunteer_applications'),
          ('document_signatures'), ('volunteer_certificates'),
-         ('rate_limit_hits'), ('event_volunteers')
+         ('rate_limit_hits'), ('event_volunteers'),
+         ('email_contacts'), ('email_campaigns'), ('email_campaign_recipients')
 ),
 expected(ord, name, want, got) as (
-  select 1, 'Таблиц создано', '16',
+  select 1, 'Таблиц создано', '19',
     (select count(*) from pg_tables
       where schemaname = 'public'
         and tablename in (select name from pawtx_tables))
   union all
-  select 2, 'RLS включён на всех таблицах', '16',
+  select 2, 'RLS включён на всех таблицах', '19',
     (select count(*) from pg_tables
       where schemaname = 'public' and rowsecurity
         and tablename in (select name from pawtx_tables))
@@ -208,6 +216,80 @@ expected(ord, name, want, got) as (
     (select count(*) from pg_trigger
       where tgname in ('shift_signups_sync_count', 'event_volunteers_sync_count')
         and not tgisinternal)
+  union all
+  -- Единый список адресов. Пишет в него только email_contact_upsert — именно
+  -- она не трогает отписку при повторной встрече адреса, так что без неё
+  -- список собирается, но человек, попросивший больше не писать, возвращается
+  -- в рассылку следующей же бронью.
+  select 29, 'Функция email_contact_upsert', '1',
+    (select count(*) from pg_proc p
+       join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'public' and p.proname = 'email_contact_upsert')
+  union all
+  -- Ни посетителю, ни вошедшему пользователю нельзя вызывать ни запись в
+  -- список, ни отписку по токену: первая позволила бы с anon-ключом подменить
+  -- имя и язык любому адресу, вторая — отписывать чужие адреса, перебирая
+  -- токены. Обе вызываются только с service-role ключом из Edge Function. В
+  -- PostgreSQL новая функция по умолчанию доступна PUBLIC, так что право надо
+  -- снимать явно, и именно такой пропуск нигде больше не виден.
+  select 30, 'Список адресов недоступен из браузера', '0',
+    (select count(*) from pg_proc p
+       join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'public'
+        and p.proname in ('email_contact_upsert', 'unsubscribe_email_contact')
+        and (has_function_privilege('anon', p.oid, 'EXECUTE')
+          or has_function_privilege('authenticated', p.oid, 'EXECUTE')))
+  union all
+  -- Семь источников адресов: аккаунты, брони, донаты, обращения, заявки,
+  -- записи волонтёров и подписи. Пропавший триггер не ломает ничего видимого —
+  -- адреса просто перестают попадать в список, и это обнаружится через месяц,
+  -- когда рассылка уйдёт половине. Считаем по функции, а не по именам
+  -- триггеров: проверки 24 и 28 выше смотрят именно на имена, и эти триггеры
+  -- их чисел не задевают.
+  select 31, 'Триггеры сбора адресов на всех источниках', '7',
+    (select count(distinct t.tgrelid) from pg_trigger t
+       join pg_proc p on p.oid = t.tgfoid
+       join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'public' and p.proname = 'email_contacts_capture'
+        and not t.tgisinternal)
+  union all
+  -- Адрес и токен отписки в списке нельзя переписать из браузера. Токен —
+  -- единственный пропуск в уже разосланных письмах, а на неизменности адреса
+  -- держится проверка в send-broadcast: отправить одному адресу можно только
+  -- если он уже есть в списке. Разреши правку email — и этой проверке начнёт
+  -- удовлетворять любой адрес в мире, то есть сайт станет чужим ретранслятором
+  -- с подтверждённого домена организации.
+  select 32, 'Адрес и токен отписки защищены от записи', '0',
+    (select count(*) from information_schema.column_privileges
+      where table_schema = 'public' and table_name = 'email_contacts'
+        and column_name in ('email', 'unsubscribe_token')
+        and privilege_type = 'UPDATE'
+        and grantee in ('anon', 'authenticated'))
+  union all
+  -- Единственный адрес в списке, пришедший не из формы: тот, что человек дал на
+  -- бумаге, сотрудник вбивает руками. Функция сама спрашивает is_admin(), потому
+  -- что SECURITY DEFINER политику на таблице обходит, а вызвать её может только
+  -- вошедший: с anon-ключом в список можно было бы дописывать чужие адреса, а
+  -- потом рассылать по ним с подтверждённого домена организации.
+  select 33, 'Адрес вручную добавляет только вошедший админ', '1',
+    (select count(*) from pg_proc p
+       join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'public' and p.proname = 'admin_add_email_contact'
+        and has_function_privilege('authenticated', p.oid, 'EXECUTE')
+        and not has_function_privilege('anon', p.oid, 'EXECUTE'))
+  union all
+  -- Прямая вставка в список закрыта обеим ролям. Проверка не про защиту от
+  -- постороннего — у anon нет ни одной политики, — а про то, что адрес
+  -- попадает в список только через триггер или admin_add_email_contact.
+  -- Открытая вставка означала бы, что админ может завести строку с любым
+  -- адресом мира, а send-broadcast пускает рассылку на один адрес ровно
+  -- потому, что тот уже в списке: проверка «уже в списке» стоит ровно
+  -- столько, сколько стоит список способов туда попасть.
+  select 34, 'Вставка в список адресов закрыта', '0',
+    (select count(*) from information_schema.table_privileges
+      where table_schema = 'public' and table_name = 'email_contacts'
+        and privilege_type = 'INSERT'
+        and grantee in ('anon', 'authenticated'))
 )
 select
   name    as "Проверка",

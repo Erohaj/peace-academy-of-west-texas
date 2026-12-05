@@ -1,0 +1,1218 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  AlertCircle,
+  BellOff,
+  Check,
+  Download,
+  Mail,
+  Plus,
+  RotateCcw,
+  Search,
+  Send,
+  Trash2,
+  Users,
+  X
+} from 'lucide-react';
+import {
+  addEmailContact,
+  deleteEmailContact,
+  fetchAudienceCount,
+  fetchEmailCampaigns,
+  fetchEmailContacts,
+  sendBroadcast,
+  sendBroadcastTest,
+  setEmailContactSubscribed,
+  type BroadcastProgress
+} from '../../lib/api/emailContacts';
+import { downloadCsv, toCsv } from '../../lib/api/admin';
+import { emailEnabled } from '../../lib/features';
+import { EVENT_TIME_ZONE } from '../../lib/formatEventDate';
+import { useAppStore } from '../../store/useAppStore';
+import type {
+  BroadcastAudience,
+  EmailCampaign,
+  EmailContact,
+  EmailContactSource
+} from '../../types';
+
+const formatDateTime = (iso: string) =>
+  new Date(iso).toLocaleString('en-US', {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+    timeZone: EVENT_TIME_ZONE
+  });
+
+/**
+ * Where an address came from, in words.
+ *
+ * Every one of these except `manual` is written by a trigger on the table that
+ * produced it, so a badge here is a statement about something the person
+ * actually did on this site — booked a seat, gave, wrote in, signed a form.
+ * `manual` is the one a member of staff typed, and its hint is worded
+ * differently on purpose: it is the only kind of address on this list that
+ * nobody can be shown to have handed over themselves.
+ */
+const SOURCE_LABELS: Record<EmailContactSource, { label: string; hint: string }> = {
+  rsvp: { label: 'RSVP', hint: 'Booked a place at an event through the site.' },
+  ticket: { label: 'Ticket', hint: 'Paid for a seat at an event through Stripe.' },
+  donation: { label: 'Donation', hint: 'Gave through the donation form.' },
+  contact: { label: 'Enquiry', hint: 'Wrote in through the contact form.' },
+  application: { label: 'Application', hint: 'Applied to volunteer.' },
+  event_volunteer: {
+    label: 'Event helper',
+    hint: 'Signed up to help at an event through the public form, without an account.'
+  },
+  signature: { label: 'Signed form', hint: 'Signed one of the volunteer documents.' },
+  account: { label: 'Account', hint: 'Holds a volunteer or staff account on the site.' },
+  manual: {
+    label: 'Added by hand',
+    hint: 'Typed in by staff. Nothing here records this person asking to hear from us.'
+  }
+};
+
+const SOURCE_FILTERS: { value: EmailContactSource | 'all'; label: string }[] = [
+  { value: 'all', label: 'All sources' },
+  { value: 'rsvp', label: 'RSVPs' },
+  { value: 'ticket', label: 'Tickets' },
+  { value: 'donation', label: 'Donations' },
+  { value: 'contact', label: 'Enquiries' },
+  { value: 'application', label: 'Applications' },
+  { value: 'event_volunteer', label: 'Event helpers' },
+  { value: 'signature', label: 'Signed forms' },
+  { value: 'account', label: 'Accounts' },
+  { value: 'manual', label: 'Added by hand' }
+];
+
+const STATUS_FILTERS: { value: 'all' | 'subscribed' | 'unsubscribed'; label: string }[] = [
+  { value: 'all', label: 'Everyone' },
+  { value: 'subscribed', label: 'Subscribed' },
+  { value: 'unsubscribed', label: 'Unsubscribed' }
+];
+
+/**
+ * The audiences a broadcast can go to, with what each one actually means.
+ *
+ * The labels are this panel's wording; the slices themselves are decided in
+ * the send-broadcast function against `email_contacts.sources`, which is why
+ * the hints describe what somebody did rather than quoting an array filter —
+ * a hint written as a database expression goes stale the first time that
+ * mapping changes, and nobody reading it would know.
+ */
+const AUDIENCES: { value: BroadcastAudience; label: string; hint: string }[] = [
+  {
+    value: 'all',
+    label: 'Everyone on the list',
+    hint: 'Every subscribed address, whatever brought them here.'
+  },
+  {
+    value: 'rsvp',
+    label: 'Event attendees',
+    hint: 'Anyone who has booked a place at an event, free or paid.'
+  },
+  { value: 'donors', label: 'Donors', hint: 'Anyone who has given through the site.' },
+  {
+    value: 'volunteers',
+    label: 'Volunteers',
+    hint: 'Applicants, people who signed up to help at an event, and account holders.'
+  },
+  {
+    value: 'contacts',
+    label: 'Contact-form enquiries',
+    hint: 'People who wrote in asking something.'
+  },
+  {
+    value: 'single',
+    label: 'One address',
+    hint: 'A single person, who has to be on the list already.'
+  }
+];
+
+/** Every audience the database can count. `single` is one address by definition. */
+const COUNTABLE_AUDIENCES: BroadcastAudience[] = [
+  'all',
+  'rsvp',
+  'donors',
+  'volunteers',
+  'contacts'
+];
+
+type AudienceCounts = Partial<Record<BroadcastAudience, number>>;
+
+/**
+ * How many addresses one request brings back.
+ *
+ * Passed explicitly rather than left to the API's default so this screen knows
+ * its own ceiling, and can say when it has hit it instead of quietly showing
+ * the newest few hundred as though they were the whole list. Finding an older
+ * address is what the search box is for — it runs in the database, past this
+ * limit.
+ */
+const CONTACT_PAGE_SIZE = 500;
+
+const audienceLabel = (value: BroadcastAudience) =>
+  AUDIENCES.find((option) => option.value === value)?.label ?? value;
+
+const CAMPAIGN_STATUS: Record<EmailCampaign['status'], { label: string; className: string }> = {
+  sending: { label: 'Sending', className: 'bg-amber-100 text-amber-900 border border-amber-300' },
+  sent: { label: 'Sent', className: 'bg-olive/15 text-[#3F462F] border border-olive/30' },
+  failed: { label: 'Failed', className: 'bg-red-100 text-red-800 border border-red-300' }
+};
+
+/**
+ * The organisation's one mailing list, and the only place a broadcast goes out
+ * from.
+ *
+ * Nobody builds this list. Triggers on the seven tables that collect an
+ * address — RSVPs, paid tickets, donations, contact messages, volunteer
+ * applications, event helper sign-ups and account profiles — write into
+ * `email_contacts` as those rows land, so an address is here seconds after
+ * somebody uses the site, and it is here exactly once however many of those
+ * things the same person did. "Add address" exists for the one somebody was
+ * handed on paper; it is not how the list fills up.
+ *
+ * Two views because they are two jobs. Reading the list is something staff do
+ * often and safely; sending to it is rare, cannot be undone, and turns on one
+ * number — how many people this reaches. Keeping them apart is what stops a
+ * Send button sitting on the screen people open to look an address up.
+ */
+/**
+ * Postgres's "relation does not exist", which here means one specific thing.
+ *
+ * This tab ships in the same bundle as the rest of the site and
+ * `VITE_EMAIL_ENABLED` is already on, so it goes live on the next push to
+ * `main` — which can be well before anybody has run the migration against the
+ * database. "Could not load the mailing list" sends whoever sees that looking
+ * for a bug in the panel; naming the real cause sends them to the runbook.
+ * Same reasoning as `fetchMyServiceLog` surviving an absent `service_log`, and
+ * like that one it is narrow on purpose: every other error still reads as an
+ * error.
+ */
+const isMissingTable = (error: unknown): boolean =>
+  typeof error === 'object' && error !== null && (error as { code?: string }).code === '42P01';
+
+const NOT_INSTALLED_MESSAGE =
+  'The mailing-list tables are not in the database yet — see docs/mailing-list.md, then reload.';
+
+export const MailingAdmin: React.FC = () => {
+  const adminEmail = useAppStore((state) => state.volunteer?.email);
+
+  const [view, setView] = useState<'contacts' | 'compose'>('contacts');
+
+  const [contacts, setContacts] = useState<EmailContact[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [sourceFilter, setSourceFilter] = useState<EmailContactSource | 'all'>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'subscribed' | 'unsubscribed'>('all');
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  const [isAddOpen, setIsAddOpen] = useState(false);
+  const [newEmail, setNewEmail] = useState('');
+  const [newName, setNewName] = useState('');
+  const [newLanguage, setNewLanguage] = useState<'en' | 'es'>('en');
+  const [isSavingNew, setIsSavingNew] = useState(false);
+
+  const [subject, setSubject] = useState('');
+  const [body, setBody] = useState('');
+  const [audience, setAudience] = useState<BroadcastAudience>('all');
+  const [audienceEmail, setAudienceEmail] = useState('');
+  const [counts, setCounts] = useState<AudienceCounts>({});
+  const [isSending, setIsSending] = useState(false);
+  const [progress, setProgress] = useState<BroadcastProgress | null>(null);
+  const [outcome, setOutcome] = useState<BroadcastProgress | null>(null);
+  const [isTesting, setIsTesting] = useState(false);
+  const [testSent, setTestSent] = useState(false);
+  const [sendError, setSendError] = useState<string | null>(null);
+  const [campaigns, setCampaigns] = useState<EmailCampaign[]>([]);
+
+  /**
+   * The search runs in Postgres, not over an array in the browser, because
+   * this list is every address the organisation has ever collected and the
+   * page only ever holds a slice of it. Debounced so a typed-out word is one
+   * query rather than eight, which also stops two answers racing back and the
+   * slower one winning.
+   */
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedSearch(search.trim()), 300);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+
+  const loadContacts = useCallback(async () => {
+    setIsLoading(true);
+    setError(null);
+    try {
+      setContacts(
+        await fetchEmailContacts({
+          search: debouncedSearch || undefined,
+          source: sourceFilter,
+          status: statusFilter,
+          limit: CONTACT_PAGE_SIZE
+        })
+      );
+    } catch (loadError) {
+      console.error('[PAWTX] Failed to load the mailing list', loadError);
+      setError(isMissingTable(loadError) ? NOT_INSTALLED_MESSAGE : 'Could not load the mailing list.');
+    } finally {
+      setIsLoading(false);
+    }
+  }, [debouncedSearch, sourceFilter, statusFilter]);
+
+  useEffect(() => {
+    void loadContacts();
+  }, [loadContacts]);
+
+  const loadCampaigns = useCallback(async () => {
+    try {
+      setCampaigns(await fetchEmailCampaigns(10));
+    } catch (loadError) {
+      // The history is a record of what already went out, not something the
+      // next send depends on. Losing it must not take the composer with it.
+      console.error('[PAWTX] Failed to load the campaign history', loadError);
+    }
+  }, []);
+
+  /**
+   * Recipient counts come from the database, and are re-read every time the
+   * composer is opened.
+   *
+   * Counting the rows under the other view would answer a different question:
+   * that list is filtered, searched and capped at a page. This has to be the
+   * number of people a send would actually reach, which also means an
+   * unsubscribe recorded a minute ago has to move it.
+   */
+  useEffect(() => {
+    if (view !== 'compose' || !emailEnabled) return;
+
+    let cancelled = false;
+
+    const load = async () => {
+      try {
+        const pairs = await Promise.all(
+          COUNTABLE_AUDIENCES.map(
+            async (value) => [value, await fetchAudienceCount(value)] as const
+          )
+        );
+        if (cancelled) return;
+
+        const next: AudienceCounts = {};
+        for (const [value, count] of pairs) next[value] = count;
+        setCounts(next);
+      } catch (countError) {
+        // Left unset, and reported below as unknown rather than as zero.
+        // "This would reach 0 people" and "we could not count them" are not
+        // the same sentence to put in front of somebody about to press Send.
+        console.error('[PAWTX] Could not count the audiences', countError);
+      }
+    };
+
+    void load();
+    void loadCampaigns();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [view, loadCampaigns]);
+
+  const subscribedCount = useMemo(
+    () => contacts.filter((contact) => contact.subscribed).length,
+    [contacts]
+  );
+
+  const handleAdd = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const email = newEmail.trim();
+    if (!email) return;
+
+    setIsSavingNew(true);
+    setError(null);
+    try {
+      await addEmailContact(email, newName.trim() || undefined, newLanguage);
+      setNewEmail('');
+      setNewName('');
+      setIsAddOpen(false);
+      await loadContacts();
+    } catch (addError) {
+      console.error('[PAWTX] Failed to add an address', addError);
+      setError('Could not add that address. Check that it is a real address and try again.');
+    } finally {
+      setIsSavingNew(false);
+    }
+  };
+
+  const changeSubscription = async (contact: EmailContact, subscribed: boolean) => {
+    /*
+     * Putting somebody back on the list is the one action here that needs more
+     * than a click. An address that opted out is a record of a decision that
+     * person made — not a gap in the data waiting to be filled in — and the
+     * only correct reason to undo it is that they asked. So the prompt says
+     * that, rather than asking "are you sure": "are you sure" is a question
+     * about confidence, and this is a question about consent.
+     */
+    if (subscribed) {
+      const asked = window.confirm(
+        `Put ${contact.email} back on the mailing list?\n\n` +
+          'Do this only if this person asked you to. They unsubscribed themselves' +
+          `${contact.unsubscribedAt ? ` on ${formatDateTime(contact.unsubscribedAt)}` : ''}, ` +
+          'and that is a decision they made.'
+      );
+      if (!asked) return;
+    }
+
+    setBusyId(contact.id);
+    setError(null);
+    try {
+      await setEmailContactSubscribed(contact.id, subscribed);
+      // Patched in place rather than reloaded, so the row stays where it is and
+      // under your eyes even when the status filter would now exclude it. The
+      // timestamp is this browser's reading of the moment the database wrote
+      // its own; the next load replaces it with the stored one.
+      setContacts((current) =>
+        current.map((row) =>
+          row.id === contact.id
+            ? {
+                ...row,
+                subscribed,
+                unsubscribedAt: subscribed ? null : new Date().toISOString()
+              }
+            : row
+        )
+      );
+    } catch (saveError) {
+      console.error('[PAWTX] Failed to change a subscription', saveError);
+      setError('Could not save that. Your session may have expired — sign in again.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleDelete = async (contact: EmailContact) => {
+    /*
+     * Deleting is not unsubscribing, and the prompt has to say which one this
+     * is. The unsubscribed row is what keeps this address off every send;
+     * delete it and the next RSVP, donation or enquiry from the same person
+     * adds them again, because the triggers have nothing left telling them
+     * not to. Unsubscribe is almost always what somebody reaching for this
+     * button actually wants.
+     */
+    const confirmed = window.confirm(
+      `Delete ${contact.email} from the mailing list?\n\n` +
+        'This removes the record itself, including the fact that they unsubscribed — so the ' +
+        'next time they book, give or write in, they will be added again. To stop emailing ' +
+        'somebody, unsubscribe them instead.'
+    );
+    if (!confirmed) return;
+
+    setBusyId(contact.id);
+    setError(null);
+    try {
+      await deleteEmailContact(contact.id);
+      setContacts((current) => current.filter((row) => row.id !== contact.id));
+    } catch (deleteError) {
+      console.error('[PAWTX] Failed to delete an address', deleteError);
+      setError('Could not delete that address.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const exportCsv = () => {
+    const rows = contacts.map((contact) => ({
+      email: contact.email,
+      name: contact.fullName ?? '',
+      language: contact.language,
+      // The raw source names, space separated. This column is the record of
+      // where an address came from; the friendly labels above are this
+      // screen's wording, not what the database holds.
+      sources: contact.sources.join(' '),
+      subscribed: contact.subscribed ? 'yes' : 'no',
+      unsubscribed_at: contact.unsubscribedAt ? formatDateTime(contact.unsubscribedAt) : '',
+      bounced_at: contact.bouncedAt ? formatDateTime(contact.bouncedAt) : '',
+      note: contact.note ?? '',
+      first_seen_at: formatDateTime(contact.firstSeenAt),
+      last_seen_at: formatDateTime(contact.lastSeenAt)
+    }));
+
+    downloadCsv(
+      `pawtx-mailing-list-${new Date().toISOString().slice(0, 10)}.csv`,
+      toCsv(rows, [
+        'email', 'name', 'language', 'sources', 'subscribed', 'unsubscribed_at',
+        'bounced_at', 'note', 'first_seen_at', 'last_seen_at'
+      ])
+    );
+  };
+
+  const plannedCount = audience === 'single' ? 1 : counts[audience];
+  const canCompose = subject.trim().length > 0 && body.trim().length > 0;
+
+  const handleTest = async () => {
+    if (!canCompose) {
+      setSendError('Write a subject and a message first — a test of an empty email proves nothing.');
+      return;
+    }
+
+    setIsTesting(true);
+    setSendError(null);
+    setTestSent(false);
+    try {
+      // No address argument, on purpose: the function takes the recipient from
+      // the signed-in session, so "test" can never become a way to send
+      // one-off mail to somebody else from this screen.
+      await sendBroadcastTest({ subject: subject.trim(), body: body.trim() });
+      setTestSent(true);
+    } catch (testError) {
+      console.error('[PAWTX] Test send failed', testError);
+      setSendError('The test did not go out. Outbound mail may not be configured.');
+    } finally {
+      setIsTesting(false);
+    }
+  };
+
+  const handleSend = async () => {
+    if (!canCompose) {
+      setSendError('A subject and a message are both required.');
+      return;
+    }
+    if (audience === 'single' && !audienceEmail.trim()) {
+      setSendError('Enter the address to send to.');
+      return;
+    }
+
+    /*
+     * The count is the whole decision. "Send to everybody" and "send to four
+     * people" are the same two clicks from the same screen, and the number is
+     * the only thing that tells them apart — so it goes in the prompt, as the
+     * exact figure the database gave. An audience that could not be counted
+     * says so rather than reading as a reassuringly small number.
+     */
+    const countText =
+      audience === 'single'
+        ? `1 address (${audienceEmail.trim()})`
+        : plannedCount === undefined
+          ? 'an unknown number of addresses — the count could not be read'
+          : `${plannedCount} ${plannedCount === 1 ? 'address' : 'addresses'}`;
+
+    const confirmed = window.confirm(
+      `Send "${subject.trim()}" to ${countText}?\n\n` +
+        `Audience: ${audienceLabel(audience)}\n\n` +
+        'An email cannot be recalled once it has gone out.'
+    );
+    if (!confirmed) return;
+
+    setIsSending(true);
+    setSendError(null);
+    setOutcome(null);
+    setTestSent(false);
+    setProgress({ total: plannedCount ?? 0, sent: 0, failed: 0 });
+
+    try {
+      const result = await sendBroadcast(
+        {
+          subject: subject.trim(),
+          body: body.trim(),
+          audience,
+          audienceEmail: audience === 'single' ? audienceEmail.trim() : undefined
+        },
+        setProgress
+      );
+      setOutcome(result);
+    } catch (broadcastError) {
+      console.error('[PAWTX] Broadcast failed', broadcastError);
+      setSendError(
+        'The send stopped partway. The campaign below records how far it got — pressing Send ' +
+          'again starts a new campaign, which would write a second time to everyone who has ' +
+          'already received this one.'
+      );
+    } finally {
+      setIsSending(false);
+      setProgress(null);
+      // Either way there is a campaign row now, and it is the honest account
+      // of what happened — including when this browser lost the connection
+      // halfway and the function carried on.
+      await loadCampaigns();
+    }
+  };
+
+  const selectedAudience = AUDIENCES.find((option) => option.value === audience);
+  const hasFilters = debouncedSearch !== '' || sourceFilter !== 'all' || statusFilter !== 'all';
+
+  return (
+    <div className="space-y-6">
+      <div className="bg-aged-paper rounded-2xl p-6 border border-warm-taupe space-y-4">
+        <div className="flex items-start gap-3">
+          <Mail className="w-5 h-5 text-terracotta mt-0.5 shrink-0" aria-hidden="true" />
+          <div>
+            <h2 className="text-lg font-serif font-bold text-graphite">Mailing list</h2>
+            <p className="text-xs text-charcoal mt-1 leading-relaxed">
+              Every address the organisation holds, in one place. Nobody keeps this list up to
+              date by hand: RSVPs, paid tickets, donations, enquiries, volunteer applications,
+              event helper sign-ups and staff accounts all write into it as they happen, and the
+              same person appears once however many of those things they did. Unsubscribes arrive
+              the same way, from the link at the foot of every email.
+            </p>
+          </div>
+        </div>
+
+        <div className="inline-flex rounded-full bg-parchment border border-warm-taupe p-1">
+          {[
+            { value: 'contacts' as const, label: 'Addresses', icon: Users },
+            { value: 'compose' as const, label: 'Write an email', icon: Send }
+          ].map(({ value, label, icon: Icon }) => (
+            <button
+              key={value}
+              type="button"
+              onClick={() => setView(value)}
+              aria-pressed={view === value}
+              className={`flex items-center gap-2 px-4 py-2 rounded-full text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer ${
+                view === value ? 'bg-terracotta text-white' : 'text-graphite hover:bg-warm-taupe'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{label}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {error && (
+        <div role="alert" className="pawtx-callout">
+          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+          <span className="font-semibold">{error}</span>
+        </div>
+      )}
+
+      {view === 'contacts' ? (
+        <>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="relative">
+              <label className="pawtx-label" htmlFor="mailing-search">
+                Search
+              </label>
+              <Search
+                className="w-4 h-4 text-charcoal absolute left-3.5 bottom-3"
+                aria-hidden="true"
+              />
+              <input
+                id="mailing-search"
+                type="search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Address or name…"
+                className="pawtx-field pl-10"
+              />
+            </div>
+
+            <div>
+              <label className="pawtx-label" htmlFor="mailing-source">
+                Source
+              </label>
+              <select
+                id="mailing-source"
+                value={sourceFilter}
+                onChange={(e) => setSourceFilter(e.target.value as EmailContactSource | 'all')}
+                className="pawtx-field"
+              >
+                {SOURCE_FILTERS.map(({ value, label }) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="pawtx-label" htmlFor="mailing-status">
+                Status
+              </label>
+              <select
+                id="mailing-status"
+                value={statusFilter}
+                onChange={(e) =>
+                  setStatusFilter(e.target.value as 'all' | 'subscribed' | 'unsubscribed')
+                }
+                className="pawtx-field"
+              >
+                {STATUS_FILTERS.map(({ value, label }) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between gap-3 flex-wrap">
+            {/* Counts the rows these filters brought back, which is what is on
+                the screen rather than the size of the list — and it says
+                "shown" so it cannot be mistaken for the second thing. The
+                number a send would reach is the one the composer reads from
+                the database for each audience. */}
+            <p className="text-xs font-bold uppercase tracking-wider text-charcoal">
+              {isLoading ? 'Loading…' : `${subscribedCount} subscribed of ${contacts.length} shown`}
+            </p>
+
+            <div className="flex items-center gap-2 flex-wrap">
+              <button
+                type="button"
+                onClick={() => setIsAddOpen((open) => !open)}
+                aria-expanded={isAddOpen}
+                className="py-2 px-4 rounded-full font-bold text-xs uppercase tracking-widest text-graphite bg-parchment hover:bg-warm-taupe border border-warm-taupe transition-colors cursor-pointer flex items-center gap-2"
+              >
+                {isAddOpen ? (
+                  <X className="w-3.5 h-3.5" aria-hidden="true" />
+                ) : (
+                  <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                )}
+                <span>{isAddOpen ? 'Cancel' : 'Add address'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={exportCsv}
+                disabled={contacts.length === 0}
+                className="py-2 px-4 rounded-full font-bold text-xs uppercase tracking-widest text-graphite bg-parchment hover:bg-warm-taupe border border-warm-taupe transition-colors cursor-pointer flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Export CSV</span>
+              </button>
+            </div>
+          </div>
+
+          {!isLoading && contacts.length === CONTACT_PAGE_SIZE && (
+            <p className="text-xs text-charcoal">
+              Showing the {CONTACT_PAGE_SIZE} most recently seen addresses, which is as many as
+              one request brings back. There may be older ones — search for the address or the
+              name to find them.
+            </p>
+          )}
+
+          {isAddOpen && (
+            <form onSubmit={handleAdd} className="pawtx-card">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div>
+                  <label className="pawtx-label" htmlFor="mailing-new-email">
+                    Email address
+                  </label>
+                  <input
+                    id="mailing-new-email"
+                    type="email"
+                    required
+                    value={newEmail}
+                    onChange={(e) => setNewEmail(e.target.value)}
+                    className="pawtx-field"
+                  />
+                </div>
+                <div>
+                  <label className="pawtx-label" htmlFor="mailing-new-name">
+                    Name (optional)
+                  </label>
+                  <input
+                    id="mailing-new-name"
+                    type="text"
+                    value={newName}
+                    onChange={(e) => setNewName(e.target.value)}
+                    className="pawtx-field"
+                  />
+                </div>
+                <div>
+                  <label className="pawtx-label" htmlFor="mailing-new-language">
+                    Language
+                  </label>
+                  <select
+                    id="mailing-new-language"
+                    value={newLanguage}
+                    onChange={(e) => setNewLanguage(e.target.value as 'en' | 'es')}
+                    className="pawtx-field"
+                  >
+                    <option value="en">English</option>
+                    <option value="es">Spanish</option>
+                  </select>
+                </div>
+              </div>
+
+              {/* Both halves of this matter to whoever is typing. The list is
+                  keyed on the address, so entering one that is already here
+                  adds nothing but the name — and it will not undo an
+                  unsubscribe, which is the one thing somebody typing an
+                  address back in might be expecting it to do. */}
+              <p className="text-xs text-charcoal leading-relaxed">
+                For an address somebody gave you on paper or in person. If it is already on the
+                list this only fills in the name; somebody who unsubscribed stays unsubscribed,
+                and putting them back is a separate, deliberate action on their row.
+              </p>
+
+              <button type="submit" disabled={isSavingNew} className="pawtx-cta">
+                {isSavingNew ? 'Adding…' : 'Add to the list'}
+              </button>
+            </form>
+          )}
+
+          {!isLoading && contacts.length === 0 && (
+            <div className="bg-aged-paper rounded-2xl p-6 border border-warm-taupe">
+              <p className="text-sm text-charcoal">
+                {hasFilters
+                  ? 'No address matches those filters.'
+                  : 'Nothing on the list yet. Addresses arrive on their own as people book events, give, write in or sign up to help — there is nothing to set up first.'}
+              </p>
+            </div>
+          )}
+
+          {contacts.length > 0 && (
+            <div className="bg-aged-paper border border-warm-taupe rounded-2xl overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="bg-parchment text-xs uppercase tracking-wider text-charcoal">
+                  <tr>
+                    <th className="text-left p-4">Address</th>
+                    <th className="text-left p-4">Where from</th>
+                    <th className="text-left p-4">Language</th>
+                    <th className="text-left p-4">Status</th>
+                    <th className="text-left p-4">Last seen</th>
+                    <th className="text-right p-4">
+                      <span className="sr-only">Actions</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {contacts.map((contact) => {
+                    const isBusy = busyId === contact.id;
+
+                    return (
+                      <tr key={contact.id} className="border-t border-warm-taupe align-top">
+                        <td className="p-4">
+                          <a
+                            href={`mailto:${contact.email}`}
+                            className="font-bold text-sm text-terracotta hover:underline break-all"
+                          >
+                            {contact.email}
+                          </a>
+                          {contact.fullName && (
+                            <div className="text-xs text-charcoal mt-0.5">{contact.fullName}</div>
+                          )}
+                          {contact.note && (
+                            <p className="text-2xs text-graphite mt-1.5 bg-parchment border border-warm-taupe rounded-lg px-2.5 py-1.5">
+                              {contact.note}
+                            </p>
+                          )}
+                        </td>
+
+                        <td className="p-4">
+                          <div className="flex flex-wrap gap-1">
+                            {contact.sources.length === 0 && (
+                              <span className="text-xs text-charcoal">—</span>
+                            )}
+                            {contact.sources.map((source) => {
+                              const badge = SOURCE_LABELS[source];
+                              return (
+                                <span
+                                  key={source}
+                                  title={badge?.hint}
+                                  className="px-2 py-0.5 rounded-full text-3xs font-bold uppercase tracking-wider bg-parchment text-charcoal border border-warm-taupe whitespace-nowrap"
+                                >
+                                  {badge?.label ?? source}
+                                </span>
+                              );
+                            })}
+                          </div>
+                        </td>
+
+                        <td className="p-4 text-xs whitespace-nowrap">
+                          {contact.language === 'es' ? 'Spanish' : 'English'}
+                        </td>
+
+                        {/* The word, not only the colour. Whether this person
+                            opted out is the one fact on the row that must not
+                            depend on telling olive from taupe. */}
+                        <td className="p-4 whitespace-nowrap">
+                          <span
+                            title={
+                              contact.subscribed
+                                ? 'Will receive a broadcast sent to an audience they belong to.'
+                                : contact.unsubscribedAt
+                                  ? `Opted out on ${formatDateTime(contact.unsubscribedAt)}.`
+                                  : 'Opted out.'
+                            }
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold ${
+                              contact.subscribed
+                                ? 'bg-olive/15 text-[#3F462F] border border-olive/30'
+                                : 'bg-warm-taupe text-graphite border border-[#D6D0C4]'
+                            }`}
+                          >
+                            {contact.subscribed ? (
+                              <Check className="w-3 h-3" aria-hidden="true" />
+                            ) : (
+                              <BellOff className="w-3 h-3" aria-hidden="true" />
+                            )}
+                            {contact.subscribed ? 'Subscribed' : 'Unsubscribed'}
+                          </span>
+                          {contact.bouncedAt && (
+                            <span
+                              title={`Mail to this address bounced on ${formatDateTime(contact.bouncedAt)}. It is left out of every send.`}
+                              className="block mt-1 w-fit px-2.5 py-1 rounded-full text-[11px] font-bold bg-red-100 text-red-800 border border-red-300"
+                            >
+                              Bounced
+                            </span>
+                          )}
+                        </td>
+
+                        <td className="p-4 text-xs whitespace-nowrap">
+                          {formatDateTime(contact.lastSeenAt)}
+                        </td>
+
+                        <td className="p-4">
+                          <div className="flex items-center justify-end gap-1">
+                            {contact.subscribed ? (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => changeSubscription(contact, false)}
+                                aria-label={`Unsubscribe ${contact.email}`}
+                                title="Unsubscribe"
+                                className="pawtx-icon-btn disabled:opacity-50"
+                              >
+                                <BellOff className="w-4 h-4" aria-hidden="true" />
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => changeSubscription(contact, true)}
+                                aria-label={`Put ${contact.email} back on the mailing list`}
+                                title="Resubscribe — only if they asked"
+                                className="pawtx-icon-btn disabled:opacity-50"
+                              >
+                                <RotateCcw className="w-4 h-4" aria-hidden="true" />
+                              </button>
+                            )}
+
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => handleDelete(contact)}
+                              aria-label={`Delete ${contact.email} from the mailing list`}
+                              title="Delete from the list"
+                              className="pawtx-icon-btn-accent disabled:opacity-50"
+                            >
+                              <Trash2 className="w-4 h-4" aria-hidden="true" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      ) : (
+        <>
+          {!emailEnabled ? (
+            /*
+             * Outbound mail is off at build time, so there is no composer here
+             * at all rather than a composer with a dead button. A draft this
+             * screen cannot send is a draft somebody will write, press Send
+             * on, and believe went out — the same reason DonationWidget shows
+             * an address instead of a button it cannot honour. Collecting
+             * addresses is the half of this feature that works without
+             * Resend, so the other view is untouched.
+             */
+            <div className="bg-aged-paper rounded-2xl p-6 border border-warm-taupe">
+              <div className="flex items-start gap-3">
+                <AlertCircle
+                  className="w-5 h-5 text-terracotta mt-0.5 shrink-0"
+                  aria-hidden="true"
+                />
+                <div className="space-y-2">
+                  <h3 className="text-lg font-serif font-bold text-graphite">
+                    Outbound email is not configured yet
+                  </h3>
+                  <p className="text-sm text-charcoal leading-relaxed">
+                    Nothing can be sent from here until the site is built with email turned on.
+                    That means <strong>RESEND_API_KEY</strong> in the Edge Function secrets, the{' '}
+                    <strong>send-broadcast</strong> function deployed, and{' '}
+                    <strong>VITE_EMAIL_ENABLED=true</strong> in the build environment — the GitHub
+                    Actions one as well as a local <code>.env.local</code>, or production stays
+                    off whatever development shows.
+                  </p>
+                  <p className="text-sm text-charcoal leading-relaxed">
+                    The list itself keeps working in the meantime: addresses are still collected,
+                    still exportable, and an unsubscribe still holds. Nothing is lost by waiting.
+                  </p>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="pawtx-card">
+              <div>
+                <label className="pawtx-label" htmlFor="broadcast-subject">
+                  Subject
+                </label>
+                <input
+                  id="broadcast-subject"
+                  type="text"
+                  maxLength={200}
+                  value={subject}
+                  onChange={(e) => setSubject(e.target.value)}
+                  disabled={isSending}
+                  className="pawtx-field"
+                />
+              </div>
+
+              <div>
+                <label className="pawtx-label" htmlFor="broadcast-body">
+                  Message
+                </label>
+                <textarea
+                  id="broadcast-body"
+                  rows={12}
+                  maxLength={20000}
+                  value={body}
+                  onChange={(e) => setBody(e.target.value)}
+                  disabled={isSending}
+                  aria-describedby="broadcast-body-help"
+                  className="pawtx-field"
+                />
+                <p id="broadcast-body-help" className="text-xs text-charcoal mt-1 leading-relaxed">
+                  Plain text — not Markdown, not HTML. A blank line starts a new paragraph, bare
+                  links become clickable, and <code>{'{{name}}'}</code> is replaced with each
+                  person&rsquo;s first name (or &ldquo;friend&rdquo;, &ldquo;amigo&rdquo; in
+                  Spanish, where the list has no name for them). The unsubscribe footer is added
+                  for you, in that person&rsquo;s language.
+                </p>
+              </div>
+
+              <div>
+                <label className="pawtx-label" htmlFor="broadcast-audience">
+                  Send to
+                </label>
+                <select
+                  id="broadcast-audience"
+                  value={audience}
+                  onChange={(e) => {
+                    setAudience(e.target.value as BroadcastAudience);
+                    setOutcome(null);
+                  }}
+                  disabled={isSending}
+                  className="pawtx-field"
+                >
+                  {AUDIENCES.map(({ value, label }) => {
+                    const count = counts[value];
+                    return (
+                      <option key={value} value={value}>
+                        {label}
+                        {value === 'single'
+                          ? ''
+                          : count === undefined
+                            ? ' — counting…'
+                            : ` — ${count} ${count === 1 ? 'address' : 'addresses'}`}
+                      </option>
+                    );
+                  })}
+                </select>
+                {selectedAudience && (
+                  <p className="text-xs text-charcoal mt-1">{selectedAudience.hint}</p>
+                )}
+              </div>
+
+              {audience === 'single' && (
+                <div>
+                  <label className="pawtx-label" htmlFor="broadcast-single">
+                    Address
+                  </label>
+                  <input
+                    id="broadcast-single"
+                    type="email"
+                    list="broadcast-single-options"
+                    value={audienceEmail}
+                    onChange={(e) => setAudienceEmail(e.target.value)}
+                    disabled={isSending}
+                    aria-describedby="broadcast-single-help"
+                    className="pawtx-field"
+                  />
+                  {/* Autocomplete, and deliberately not a check. What loaded
+                      under the other view is a filtered slice, so an address
+                      missing from it is not an address missing from the list,
+                      and refusing it here would block a legitimate send on a
+                      guess. The real rule lives in the function: it will only
+                      write to an address already on the list, because a
+                      send-to-anybody box would turn a stolen admin session
+                      into an open relay. */}
+                  <datalist id="broadcast-single-options">
+                    {contacts.map((contact) => (
+                      <option key={contact.id} value={contact.email} />
+                    ))}
+                  </datalist>
+                  <p id="broadcast-single-help" className="text-xs text-charcoal mt-1">
+                    Has to be an address already on the list — anything else is refused.
+                  </p>
+                </div>
+              )}
+
+              {sendError && (
+                <div role="alert" className="pawtx-callout">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                  <span className="font-semibold">{sendError}</span>
+                </div>
+              )}
+
+              {testSent && (
+                <div className="pawtx-callout-olive">
+                  <Check className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                  <span className="font-semibold">
+                    Test sent to {adminEmail ?? 'the address on your own account'}. Nobody on the
+                    list received it.
+                  </span>
+                </div>
+              )}
+
+              {progress && (
+                <div role="status" aria-live="polite" className="space-y-2">
+                  <p className="text-xs font-bold uppercase tracking-wider text-charcoal">
+                    Sending — {progress.sent} of {progress.total} sent
+                    {progress.failed > 0 ? `, ${progress.failed} failed` : ''}
+                  </p>
+                  <div className="h-2 rounded-full bg-warm-taupe overflow-hidden">
+                    <div
+                      className="h-full bg-terracotta transition-[width] duration-300"
+                      style={{
+                        width: `${
+                          progress.total > 0
+                            ? Math.min(
+                                100,
+                                Math.round(
+                                  ((progress.sent + progress.failed) / progress.total) * 100
+                                )
+                              )
+                            : 0
+                        }%`
+                      }}
+                    />
+                  </div>
+                  {/* This browser asks the function for the next batch each
+                      time it returns, so the tab has to stay open until the
+                      bar fills: an Edge Function cannot run for the length of
+                      a thousand-address send, and hands back what is left
+                      rather than being killed partway. */}
+                  <p className="text-xs text-charcoal">Leave this tab open until it finishes.</p>
+                </div>
+              )}
+
+              {outcome && !isSending && (
+                <div
+                  role="status"
+                  className={outcome.failed > 0 ? 'pawtx-callout' : 'pawtx-callout-olive'}
+                >
+                  {outcome.failed > 0 ? (
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                  ) : (
+                    <Check className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                  )}
+                  <span className="font-semibold">
+                    {outcome.sent} of {outcome.total} sent
+                    {outcome.failed > 0
+                      ? `, ${outcome.failed} failed — the campaign below carries the error.`
+                      : '.'}
+                  </span>
+                </div>
+              )}
+
+              <div className="flex items-center gap-3 flex-wrap">
+                <button
+                  type="button"
+                  onClick={handleSend}
+                  disabled={isSending || !canCompose}
+                  className="pawtx-cta flex items-center gap-2 disabled:cursor-not-allowed"
+                >
+                  <Send className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{isSending ? 'Sending…' : 'Send'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleTest}
+                  disabled={isSending || isTesting || !canCompose}
+                  className="pawtx-cta-outline disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  {isTesting ? 'Sending test…' : 'Send test to myself'}
+                </button>
+
+                <p className="text-xs text-charcoal">
+                  {audience === 'single'
+                    ? 'One address.'
+                    : plannedCount === undefined
+                      ? 'The recipient count could not be read.'
+                      : `${plannedCount} ${plannedCount === 1 ? 'person' : 'people'} would receive this.`}
+                </p>
+              </div>
+            </div>
+          )}
+
+          <section className="space-y-3">
+            <h3 className="text-sm font-bold uppercase tracking-wider text-charcoal">
+              Recent sends
+            </h3>
+
+            {campaigns.length === 0 ? (
+              <div className="bg-aged-paper rounded-2xl p-6 border border-warm-taupe">
+                <p className="text-sm text-charcoal">Nothing has been sent from here yet.</p>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {campaigns.map((campaign) => {
+                  const status = CAMPAIGN_STATUS[campaign.status];
+
+                  return (
+                    <div
+                      key={campaign.id}
+                      className="bg-aged-paper border border-warm-taupe rounded-2xl p-4"
+                    >
+                      <div className="flex items-start justify-between gap-3 flex-wrap">
+                        <div className="min-w-0">
+                          <div className="font-bold text-sm text-graphite break-words">
+                            {campaign.subject}
+                            {campaign.isTest && (
+                              <span className="ml-2 px-2 py-0.5 rounded-full text-3xs font-bold uppercase tracking-wider bg-parchment text-charcoal border border-warm-taupe">
+                                Test
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-xs text-charcoal mt-0.5">
+                            {audienceLabel(campaign.audience)}
+                            {campaign.audienceEmail ? ` · ${campaign.audienceEmail}` : ''} ·{' '}
+                            {formatDateTime(campaign.createdAt)}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                          <span
+                            className={`px-2.5 py-1 rounded-full text-[11px] font-bold ${status.className}`}
+                          >
+                            {status.label}
+                          </span>
+                          <span className="text-xs text-charcoal whitespace-nowrap">
+                            {campaign.sentCount} of {campaign.recipientCount} sent
+                            {campaign.failedCount > 0 ? ` · ${campaign.failedCount} failed` : ''}
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Kept verbatim. Whoever reads this is working out why
+                          an email did not arrive, and a tidied-up version of
+                          the provider's answer is no use to them. */}
+                      {campaign.lastError && (
+                        <p className="text-xs text-terracotta font-semibold mt-2 break-words">
+                          {campaign.lastError}
+                        </p>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        </>
+      )}
+    </div>
+  );
+};

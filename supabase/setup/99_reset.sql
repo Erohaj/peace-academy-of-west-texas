@@ -9,11 +9,20 @@
 -- ними сносятся записи волонтёров без аккаунта (event_volunteers) — список
 -- тех, кто согласился прийти на смену, с телефонами.
 --
+-- И отдельно про email_contacts. Адреса из него восстановятся сами: триггеры
+-- соберут их заново из броней, донатов, обращений и подписей, как это делает
+-- бэкфилл в миграции. А вот отписки — нет. Кто именно попросил больше не
+-- писать, не хранится больше нигде: ни в бронях, ни в донатах, ни у Resend.
+-- Снести эту таблицу на базе с данными — значит вернуть в рассылку всех, кто
+-- из неё вышел, и узнать об этом от них же. Остальное в ней соберётся заново;
+-- отписки — нет, и это то, что терять нельзя.
+--
 -- Аккаунты пользователей (auth.users) не трогаются.
 --
--- Список ниже пополняется руками вместе с новой миграцией. Забыть таблицу
--- здесь — значит получить наполовину очищенную базу, в которой повторная
--- установка снова упадёт на «already exists».
+-- Список ниже пополняется руками вместе с новой миграцией, и единственное,
+-- что его сверяет, — `npm run setup:check`. Забыть таблицу здесь — значит
+-- получить наполовину очищенную базу, в которой повторная установка снова
+-- упадёт на «already exists».
 
 -- Триггер на auth.users нужно снять до удаления функции.
 drop trigger if exists on_auth_user_created on auth.users;
@@ -21,6 +30,11 @@ drop trigger if exists on_auth_user_created on auth.users;
 -- Порядок — от зависимых к базовым, хотя cascade снял бы и произвольный.
 drop table if exists
   public.rate_limit_hits,
+  -- Рассылка: получатели ссылаются и на кампанию, и на контакт, кампания — на
+  -- profiles, поэтому порядок именно такой.
+  public.email_campaign_recipients,
+  public.email_campaigns,
+  public.email_contacts,
   public.document_signatures,
   public.volunteer_certificates,
   public.volunteer_applications,
@@ -60,6 +74,14 @@ drop function if exists public.record_rate_limit_hit(text, text, integer, intege
 -- с таблицей выше, а sync_shift_spots_filled ниже идёт с cascade — он общий
 -- для shift_signups и event_volunteers.
 drop function if exists public.signup_event_volunteer(uuid, text, text, text, text, text);
+-- Функции рассылки. email_contacts_capture идёт с cascade: на ней висят
+-- триггеры на семи таблицах-источниках, и хотя сами источники выше уже
+-- снесены, на наполовину установленной базе может быть иначе — а без cascade
+-- такая строка упала бы и откатила весь файл.
+drop function if exists public.email_contacts_capture() cascade;
+drop function if exists public.email_contact_upsert(text, text, text, text);
+drop function if exists public.admin_add_email_contact(text, text, text);
+drop function if exists public.unsubscribe_email_contact(uuid);
 drop function if exists public.handle_new_user() cascade;
 drop function if exists public.sync_shift_spots_filled() cascade;
 drop function if exists public.touch_updated_at() cascade;

@@ -171,6 +171,29 @@ npm run functions:deploy
 `ORG_EIN` must be the organization's real EIN. Until it is set, donation
 receipts deliberately omit the tax-ID line rather than print a placeholder.
 
+`MAIL_FROM` must be an address on a domain **verified in Resend**. Left unset,
+`sendEmail` falls back to Resend's shared onboarding sender, which delivers
+**only to the Resend account owner's address** — survivable for a receipt you
+are testing against your own inbox, useless for a broadcast to the mailing
+list, and indistinguishable from working if the owner's address is the only one
+anybody checks. The DKIM and CNAME records for the verified domain live in the
+**Wix** DNS zone that still holds the nameservers, so moving the nameservers
+kills sending.
+
+`UNSUBSCRIBE_URL_BASE` is optional and only matters once broadcasts are being
+sent. Unset, the unsubscribe link in every email is built from
+`https://<project>.supabase.co/functions/v1/email-unsubscribe`, which works.
+Set it only if that endpoint is ever fronted by a friendlier address, and get
+it right the first time — the URL is baked into mail that has already been
+delivered, and a link that 404s is a broken opt-out.
+
+`npm run functions:deploy` deploys every function in `supabase/functions/`.
+Two of them get `--no-verify-jwt`: `stripe-webhook`, because Stripe signs with
+its own scheme and sends no Supabase token, and `email-unsubscribe`, because
+the person clicking a link in an email has no session. Check `supabase
+functions list` for the dates afterwards — secrets are read at runtime, so a
+stale build behaves like a current one until it meets something new.
+
 ### 5. Stripe webhook
 
 Add an endpoint in the Stripe dashboard pointing at
@@ -201,7 +224,33 @@ what is still outstanding, in the order it has to happen, and for why
 Supabase → Database → Webhooks → Create: table `rsvps`, event `INSERT`, type
 *Supabase Edge Functions*, function `send-rsvp-confirmation`.
 
-### 7. Deployment
+### 7. Mailing list and broadcasts
+
+`email_contacts` holds every email address the site has seen — RSVPs,
+donations, contact-form messages, volunteer applications, event volunteer
+sign-ups, signed documents and staff accounts — collected by database triggers
+rather than by anybody remembering to copy an address across, and backfilled
+from what is already in the tables when the migration runs. The admin panel's
+**Mailing List** section sends a plain-text broadcast to a filtered slice of it
+through Resend, with a one-click unsubscribe that works.
+
+It needs no configuration beyond step 4: the same `RESEND_API_KEY`,
+`MAIL_FROM` and `CONTACT_INBOX`, plus the `*_email_contacts.sql` migration and
+the two new Edge Functions (`send-broadcast`, and `email-unsubscribe` with
+`--no-verify-jwt`). The optional `UNSUBSCRIBE_URL_BASE` is described above.
+
+**Do those before publishing the frontend.** `VITE_EMAIL_ENABLED` is already
+`'true'` in `deploy.yml`, so the Mailing List section and its Send button
+appear on the next push to `main` whether or not the tables and the functions
+exist to answer them.
+
+[docs/mailing-list.md](docs/mailing-list.md) is the runbook — the steps in
+order, what each one breaks when skipped, how to verify it on your own address
+(including the check that a link scanner's GET does not unsubscribe anybody),
+and the CAN-SPAM and etiquette notes worth reading before a first real send.
+Nothing in it has been exercised against a live Resend account yet.
+
+### 8. Deployment
 
 Add `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` as **repository secrets**
 (Settings → Secrets and variables → Actions). `deploy.yml` passes them to the

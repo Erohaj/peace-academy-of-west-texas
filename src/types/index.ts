@@ -166,6 +166,90 @@ export interface Donation {
   createdAt: string;
 }
 
+/**
+ * How an address reached the mailing list.
+ *
+ * Mirrors the CHECK on `email_contacts.sources`, and these are not mutually
+ * exclusive: an address carries every path it has ever arrived by. The
+ * audiences are built out of them — a donor is anybody whose sources include
+ * 'donation' — which is why 'ticket' is separate from 'rsvp' even though both
+ * come from the same table. One booked a free seat; the other paid for one,
+ * and an organisation does not always want to write to both.
+ */
+export type EmailContactSource =
+  | 'rsvp'
+  | 'ticket'
+  | 'donation'
+  | 'contact'
+  | 'application'
+  | 'event_volunteer'
+  | 'signature'
+  | 'account'
+  | 'manual';
+
+/**
+ * Who a broadcast goes to.
+ *
+ * 'single' is one address and it must already be on the list: a send that
+ * would mail anything typed into the box is an open relay for whoever gets
+ * hold of an admin session. 'volunteers' covers all three ways somebody shows
+ * up as one — a submitted application, a no-account event signup, or simply an
+ * account — since none of those three alone is the whole roster.
+ */
+export type BroadcastAudience = 'all' | 'rsvp' | 'donors' | 'volunteers' | 'contacts' | 'single';
+
+/**
+ * One address on the mailing list, as the admin panel sees it.
+ *
+ * There is no `unsubscribeToken` here, deliberately: it is the secret in the
+ * one-click unsubscribe footer, no screen has a use for it, and
+ * src/lib/api/emailContacts.ts does not fetch the column at all.
+ */
+export interface EmailContact {
+  id: string;
+  email: string;
+  fullName: string | null;
+  /** Which language this person's copy of a broadcast is written in. */
+  language: 'en' | 'es';
+  sources: EmailContactSource[];
+  subscribed: boolean;
+  /** Set only while `subscribed` is false — the two always move together. */
+  unsubscribedAt: string | null;
+  /** Reported undeliverable. Excluded from every audience, subscribed or not. */
+  bouncedAt: string | null;
+  note: string | null;
+  firstSeenAt: string;
+  /** ISO timestamp of the most recent arrival; the admin list is ordered by it. */
+  lastSeenAt: string;
+}
+
+/**
+ * One broadcast and what became of it.
+ *
+ * `recipientCount` is how many addresses the campaign was written out to and
+ * `sentCount` how many the provider accepted: they differ while it is still
+ * going, and permanently when some addresses failed. A campaign left at
+ * 'sending' is one the browser stopped calling back for — it can be resumed,
+ * which is exactly why it is not marked failed.
+ */
+export interface EmailCampaign {
+  id: string;
+  subject: string;
+  /** Plain text as the admin typed it, not markdown and not HTML. */
+  body: string;
+  audience: BroadcastAudience;
+  audienceEmail: string | null;
+  status: 'sending' | 'sent' | 'failed';
+  recipientCount: number;
+  sentCount: number;
+  failedCount: number;
+  /** A rehearsal the admin sent to their own address, not a real send. */
+  isTest: boolean;
+  createdAt: string;
+  finishedAt: string | null;
+  lastError: string | null;
+}
+
 export type ActiveTab =
   | 'home'
   | 'events'

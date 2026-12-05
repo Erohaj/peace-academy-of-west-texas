@@ -55,6 +55,30 @@ export type SignerRoleRow = 'volunteer' | 'guardian';
  */
 export type MediaConsentRow = 'yes' | 'photos_only' | 'no';
 
+/**
+ * How an address reached `email_contacts.sources`. Mirrors the CHECK there,
+ * and an address carries every one of these it has ever arrived by.
+ */
+export type EmailContactSourceRow =
+  | 'rsvp'
+  | 'ticket'
+  | 'donation'
+  | 'contact'
+  | 'application'
+  | 'event_volunteer'
+  | 'signature'
+  | 'account'
+  | 'manual';
+export type EmailCampaignAudienceRow =
+  | 'all'
+  | 'rsvp'
+  | 'donors'
+  | 'volunteers'
+  | 'contacts'
+  | 'single';
+export type EmailCampaignStatusRow = 'sending' | 'sent' | 'failed';
+export type EmailRecipientStatusRow = 'pending' | 'sent' | 'failed';
+
 export interface Database {
   public: {
     Tables: {
@@ -689,6 +713,195 @@ export interface Database {
         };
         Relationships: [];
       };
+
+      /**
+       * Every email address the organisation holds, in one table.
+       *
+       * Filled by `email_contacts_capture()` triggers on the seven tables that
+       * collect an address — profiles, rsvps, donations, contact_messages,
+       * volunteer_applications, event_volunteers, document_signatures — so a
+       * broadcast reaches everybody who has ever been in touch without anyone
+       * maintaining a second list by hand. `sources` records which of those
+       * paths an address arrived by, and is what an audience selects on.
+       *
+       * PII, and the single worst table here to expose: it is every address
+       * the organisation has, in one request. There is no `anon` policy on it
+       * at all, because the anon key ships in the public bundle.
+       */
+      email_contacts: {
+        Row: {
+          id: string;
+          email: string;
+          full_name: string | null;
+          // Which side of the bilingual site this address came from. Decides
+          // the language of a broadcast and of the unsubscribe page; never
+          // null, since an address that arrived without an answer did get
+          // English.
+          language: 'en' | 'es';
+          /**
+           * Every path this address has arrived by, unique and sorted.
+           *
+           * An array rather than one column because an address is routinely
+           * several things at once — a donor who also books events and has
+           * signed the media release — and an audience asking for donors has
+           * to find them anyway.
+           */
+          sources: EmailContactSourceRow[];
+          subscribed: boolean;
+          // Moves with `subscribed` and never on its own: a CHECK constraint
+          // requires it to be set exactly when `subscribed` is false, so an
+          // update that touches one and not the other is rejected rather than
+          // quietly leaving the row inconsistent.
+          unsubscribed_at: string | null;
+          /**
+           * The secret behind the one-click unsubscribe link.
+           *
+           * Never fetched by src/lib/api/emailContacts.ts and never shown in
+           * the panel — holding one is enough to unsubscribe that address. It
+           * is also absent from the UPDATE grant: a rotated token would
+           * silently break the footer of every message already sitting in
+           * somebody's inbox.
+           */
+          unsubscribe_token: string;
+          // When the provider last reported this address as undeliverable.
+          // Every audience excludes it — going on mailing an address that hard
+          // bounces is what costs a sending domain its reputation.
+          bounced_at: string | null;
+          note: string | null;
+          first_seen_at: string;
+          // Bumped every time the address arrives again, and what the admin
+          // list is ordered by: the person who wrote in this morning belongs
+          // at the top even if they first appeared a year ago.
+          last_seen_at: string;
+          created_at: string;
+          updated_at: string;
+        };
+        // Direct inserts are revoked. Addresses arrive through
+        // email_contact_upsert(), which the triggers on the source tables
+        // call with the service role, or through admin_add_email_contact()
+        // for one an admin types in by hand.
+        Insert: never;
+        /**
+         * The six columns granted back at column level after the table-wide
+         * UPDATE was revoked — the same arrangement `event_volunteers` uses,
+         * and for the same reason: a policy can say who may update a row, but
+         * only a column privilege can say which parts of it.
+         *
+         * `email` is absent because rewriting it would move one person's whole
+         * history onto another's address, and `unsubscribe_token` because it
+         * is the secret above.
+         */
+        Update: {
+          full_name?: string | null;
+          language?: 'en' | 'es';
+          subscribed?: boolean;
+          unsubscribed_at?: string | null;
+          note?: string | null;
+          bounced_at?: string | null;
+        };
+        Relationships: [];
+      };
+
+      /**
+       * One broadcast, and what became of it.
+       *
+       * Written exclusively by the send-broadcast Edge Function with the
+       * service role key; admins read their own history and nothing more.
+       * Nothing in the browser may invent a campaign row or rewrite the counts
+       * on one that has already gone out, because this is the organisation's
+       * only record of what it actually sent to whom.
+       */
+      email_campaigns: {
+        Row: {
+          id: string;
+          subject: string;
+          // The body as the admin typed it: plain text, not markdown and not
+          // HTML. Stored verbatim so a campaign can be read back as it was
+          // written; send-broadcast is what turns it into paragraphs, links
+          // and an unsubscribe footer.
+          body: string;
+          // The audience as it was decided at send time. Stored rather than
+          // re-derived because the list behind it moves — "everyone who had
+          // donated on 4 December" is not a query that can be run again.
+          audience: EmailCampaignAudienceRow;
+          // Only set for audience 'single', where a CHECK requires it. The
+          // function still refuses an address that is not already on the list.
+          audience_email: string | null;
+          // 'sending' is the default and the state a campaign is resumed from:
+          // an Edge Function runs out of wall clock long before a few thousand
+          // addresses are done, so it stops and the browser calls back.
+          // 'failed' means nothing at all went out — a campaign that sent some
+          // and failed some finishes as 'sent' with a non-zero failed_count.
+          status: EmailCampaignStatusRow;
+          recipient_count: number;
+          sent_count: number;
+          failed_count: number;
+          // A send an admin aimed at their own address to see what it looks
+          // like. Kept so the history can tell a rehearsal apart from the
+          // thing that reached two thousand people.
+          is_test: boolean;
+          created_by: string | null;
+          created_at: string;
+          started_at: string | null;
+          finished_at: string | null;
+          last_error: string | null;
+        };
+        Insert: never;
+        Update: never;
+        Relationships: [
+          {
+            foreignKeyName: 'email_campaigns_created_by_fkey';
+            columns: ['created_by'];
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          }
+        ];
+      };
+
+      /**
+       * One row per address a campaign was addressed to.
+       *
+       * This is what makes resuming a campaign safe rather than a second
+       * delivery: a pass only ever picks up rows still 'pending', so a
+       * function that stopped at its wall-clock limit halfway through — or a
+       * browser that called again after a dropped connection — cannot email
+       * anybody twice. The unique (campaign_id, email) is the same guarantee
+       * approached from the other side.
+       */
+      email_campaign_recipients: {
+        Row: {
+          id: string;
+          campaign_id: string;
+          // Null once that contact is deleted (`on delete set null`): the
+          // record of having written to an address outlives the address
+          // leaving the list, which is what "we did email them" has to mean.
+          contact_id: string | null;
+          email: string;
+          status: EmailRecipientStatusRow;
+          // Resend's id for the message, so a "did it arrive" question can be
+          // traced in their dashboard instead of guessed at.
+          provider_id: string | null;
+          error: string | null;
+          sent_at: string | null;
+          created_at: string;
+        };
+        Insert: never;
+        Update: never;
+        Relationships: [
+          {
+            foreignKeyName: 'email_campaign_recipients_campaign_id_fkey';
+            columns: ['campaign_id'];
+            referencedRelation: 'email_campaigns';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'email_campaign_recipients_contact_id_fkey';
+            columns: ['contact_id'];
+            referencedRelation: 'email_contacts';
+            referencedColumns: ['id'];
+          }
+        ];
+      };
     };
 
     Views: Record<never, never>;
@@ -758,6 +971,35 @@ export interface Database {
           revoked_at: string | null;
         }[];
       };
+      /**
+       * Adds one address an admin typed in by hand, with source 'manual'.
+       *
+       * A function rather than an insert because INSERT on `email_contacts` is
+       * revoked from both roles — every other address on the list was written
+       * by a trigger holding the service role, and this is the one path a
+       * person can take. It raises 42501 unless is_admin(), so the privilege
+       * check does not rest on the policy set alone.
+       *
+       * Returns the contact's id. An address already on the list is merged
+       * into rather than rejected, so adding somebody twice is harmless — and
+       * notably does not resubscribe them.
+       */
+      admin_add_email_contact: {
+        Args: {
+          p_email: string;
+          p_full_name?: string | null;
+          p_language?: 'en' | 'es';
+        };
+        Returns: string;
+      };
+      /**
+       * email_contact_upsert and unsubscribe_email_contact are deliberately
+       * absent, for the same reason as the payment functions above: EXECUTE on
+       * both is revoked from anon and authenticated. The first belongs to the
+       * triggers on the source tables, the second to the email-unsubscribe
+       * Edge Function, which holds the service role key — a browser that could
+       * call it could unsubscribe anybody whose token it got hold of.
+       */
     };
 
     Enums: Record<never, never>;
