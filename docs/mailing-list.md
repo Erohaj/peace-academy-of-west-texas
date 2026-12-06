@@ -185,10 +185,20 @@ a wrong one does not fail until a send does.
       `paowtx@gmail.com`. Nothing breaks when it is missing; it is wrong when
       it is stale, and a reply to a newsletter is exactly the message an
       organisation cannot afford to lose.
-- [ ] `SITE_URL` — where the public site lives; defaults to
-      `https://pawtx.org`, which is correct today. This is the link a **reader**
-      clicks: `<SITE_URL>/?unsubscribe=<token>`, handled by the site exactly as
-      `?verify=` and `?donation=` already are.
+- [ ] `SITE_URL` — **already set, and shared with the Stripe functions.** It is
+      a comma-separated list of allowed origins, production site first, then
+      `http://localhost:3000`. Broadcasts take **the first entry** and build the
+      link a *reader* clicks: `<first entry>/?unsubscribe=<token>`, handled by
+      the site exactly as `?verify=` and `?donation=` already are. So the thing
+      to check is not that the secret exists but that the live site is first in
+      the list.
+
+      This is where the first real test send failed. The code read the whole
+      string, and the footer of a delivered letter carried
+      `https://pawtx.org,http://localhost:3000/?unsubscribe=…` — a dead link
+      standing where the law requires a working opt-out. Fixed in
+      `buildUnsubscribePageUrl`; worth knowing because any future reader of
+      this secret has the same trap waiting.
 
       It is a separate address from the one below, and the reason is worth
       knowing before somebody "simplifies" it back. Supabase's gateway refuses

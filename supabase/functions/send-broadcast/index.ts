@@ -1039,13 +1039,26 @@ function buildUnsubscribeUrl(token: string): string {
  * on its own origin, nothing rewrites it, and `?unsubscribe=<token>` is read
  * there exactly like `?verify=` and `?donation=` already are.
  *
- * `SITE_URL` must match the deployed site. Point it somewhere stale and every
- * unsubscribe link in every letter sent from then on is dead, which is both
- * the thing CAN-SPAM requires to work and the thing a reader does instead of
- * pressing "spam" — so it is worth checking at the same moment as MAIL_FROM.
+ * `SITE_URL` is **a comma-separated list**, not one address: the production
+ * site first, then `http://localhost:3000` for development. That is
+ * create-checkout-session's convention and the secret is shared with it, so
+ * reusing the name means reusing the parsing — the first entry is the
+ * production one.
+ *
+ * Reading the whole string instead produced
+ * `https://pawtx.org,http://localhost:3000/?unsubscribe=…` in the first real
+ * test send: a dead link, in the footer of a letter somebody had already
+ * received, standing where the law requires a working opt-out and where a
+ * reader who cannot find one presses "report spam" instead. Found by sending
+ * one message to one inbox, which no amount of reading the code had.
  */
 function buildUnsubscribePageUrl(token: string): string {
-  const site = (Deno.env.get('SITE_URL') ?? 'https://pawtx.org').replace(/\/+$/, '');
+  const site =
+    (Deno.env.get('SITE_URL') ?? '')
+      .split(',')
+      .map((entry) => entry.trim().replace(/\/+$/, ''))
+      .filter(Boolean)[0] ?? 'https://pawtx.org';
+
   return `${site}/?unsubscribe=${encodeURIComponent(token)}`;
 }
 
