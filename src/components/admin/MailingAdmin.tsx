@@ -193,12 +193,15 @@ const CAMPAIGN_STATUS: Record<EmailCampaign['status'], { label: string; classNam
  * `email_contacts` as those rows land, so an address is here seconds after
  * somebody uses the site, and it is here exactly once however many of those
  * things the same person did. "Add address" exists for the one somebody was
- * handed on paper; it is not how the list fills up.
+ * handed on paper, and "Import" for a hundred of them at once; neither is how
+ * the list fills up.
  *
- * Two views because they are two jobs. Reading the list is something staff do
- * often and safely; sending to it is rare, cannot be undone, and turns on one
- * number — how many people this reaches. Keeping them apart is what stops a
- * Send button sitting on the screen people open to look an address up.
+ * Three views because they are three jobs, and the split is about the one
+ * irreversible thing here. Reading the list and keeping lists are what staff
+ * do often and safely; sending is rare, cannot be undone, and turns on a
+ * single number — how many people this reaches. Keeping that behind its own
+ * tab is what stops a Send button sitting on the screen people open to look
+ * an address up.
  */
 /**
  * Postgres's "relation does not exist", which here means one specific thing.
