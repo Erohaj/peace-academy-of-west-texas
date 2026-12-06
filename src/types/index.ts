@@ -196,7 +196,18 @@ export type EmailContactSource =
  * up as one — a submitted application, a no-account event signup, or simply an
  * account — since none of those three alone is the whole roster.
  */
-export type BroadcastAudience = 'all' | 'rsvp' | 'donors' | 'volunteers' | 'contacts' | 'single';
+export type BroadcastAudience =
+  | 'all'
+  | 'rsvp'
+  | 'donors'
+  | 'volunteers'
+  | 'contacts'
+  | 'single'
+  // A list staff made themselves. The other audiences are questions the
+  // database can answer from what people did; this one is a grouping that
+  // exists only because somebody said so, which is exactly why it had to be
+  // storable — the alternative was picking 'single' fourteen times.
+  | 'list';
 
 /**
  * One address on the mailing list, as the admin panel sees it.
@@ -248,6 +259,36 @@ export interface EmailCampaign {
   createdAt: string;
   finishedAt: string | null;
   lastError: string | null;
+  /** Set for audience 'list'; null once that list has been deleted. */
+  audienceListId: string | null;
+  /**
+   * The list's name as it stood when this went out.
+   *
+   * Kept beside the id rather than looked up through it, because the history
+   * has to stay readable after somebody tidies their lists up — "sent to a
+   * list" with no name is not a record of anything.
+   */
+  audienceListName: string | null;
+}
+
+/**
+ * A named list of contacts, made by hand in the panel.
+ *
+ * `memberCount` and `sendableCount` are both counted rather than stored, and
+ * they are different numbers on purpose: the first is how many people are in
+ * the list, the second how many of them a broadcast would actually reach.
+ * Somebody who unsubscribed stays in the list — removing them would quietly
+ * rewrite what staff put together — and is simply not written to, which is the
+ * same rule every other audience follows.
+ */
+export interface EmailList {
+  id: string;
+  name: string;
+  description: string | null;
+  memberCount: number;
+  sendableCount: number;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export type ActiveTab =

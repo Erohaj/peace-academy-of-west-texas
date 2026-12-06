@@ -234,10 +234,20 @@ from what is already in the tables when the migration runs. The admin panel's
 **Mailing List** section sends a plain-text broadcast to a filtered slice of it
 through Resend, with a one-click unsubscribe that works.
 
+Beside those five automatic audiences there are **lists** — groupings staff
+make themselves, for the people from one workshop or one class, which the five
+could never express because nothing on the site records them. A list is filled
+by ticking rows on the Addresses tab or by **importing** a pasted block or CSV
+of addresses; the import shows what it will do before it writes anything,
+including how many of those addresses had previously unsubscribed and will
+therefore stay off the list. Being in a list is not being subscribed: the send
+reads `subscribed` from `email_contacts` every time.
+
 It needs no configuration beyond step 4: the same `RESEND_API_KEY`,
-`MAIL_FROM` and `CONTACT_INBOX`, plus the `*_email_contacts.sql` migration and
-the two new Edge Functions (`send-broadcast`, and `email-unsubscribe` with
-`--no-verify-jwt`). The optional `UNSUBSCRIBE_URL_BASE` is described above.
+`MAIL_FROM` and `CONTACT_INBOX`, plus the `*_email_contacts.sql` and
+`*_email_lists.sql` migrations and the two new Edge Functions
+(`send-broadcast`, and `email-unsubscribe` with `--no-verify-jwt`). The
+optional `UNSUBSCRIBE_URL_BASE` is described above.
 
 **Do those before publishing the frontend.** `VITE_EMAIL_ENABLED` is already
 `'true'` in `deploy.yml`, so the Mailing List section and its Send button

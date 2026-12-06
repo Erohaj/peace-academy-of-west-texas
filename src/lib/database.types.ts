@@ -75,7 +75,10 @@ export type EmailCampaignAudienceRow =
   | 'donors'
   | 'volunteers'
   | 'contacts'
-  | 'single';
+  | 'single'
+  // A named list somebody made in the panel, which is the one audience that
+  // is not a question the database could answer by itself.
+  | 'list';
 export type EmailCampaignStatusRow = 'sending' | 'sent' | 'failed';
 export type EmailRecipientStatusRow = 'pending' | 'sent' | 'failed';
 
@@ -827,6 +830,13 @@ export interface Database {
           // Only set for audience 'single', where a CHECK requires it. The
           // function still refuses an address that is not already on the list.
           audience_email: string | null;
+          // Which named list this went to, for audience 'list'. Null after
+          // that list is deleted, which is why the name sits beside it.
+          audience_list_id: string | null;
+          // The list's name as it was at send time. A CHECK requires it for
+          // audience 'list', and nothing ever clears it: the history has to
+          // stay readable after the list itself is gone.
+          audience_list_name: string | null;
           // 'sending' is the default and the state a campaign is resumed from:
           // an Edge Function runs out of wall clock long before a few thousand
           // addresses are done, so it stops and the browser calls back.
@@ -884,6 +894,11 @@ export interface Database {
           error: string | null;
           sent_at: string | null;
           created_at: string;
+          // The Idempotency-Key of the Resend request this row was posted in,
+          // written before the request goes out. A later pass groups the rows
+          // still pending by it and rebuilds that exact batch, so a retry is a
+          // replay rather than a second delivery.
+          batch_key: string | null;
         };
         Insert: never;
         Update: never;
@@ -898,6 +913,87 @@ export interface Database {
             foreignKeyName: 'email_campaign_recipients_contact_id_fkey';
             columns: ['contact_id'];
             referencedRelation: 'email_contacts';
+            referencedColumns: ['id'];
+          }
+        ];
+      };
+
+      /**
+       * A grouping of contacts that staff made by hand.
+       *
+       * The one table in the mailing feature the browser genuinely writes to:
+       * making a list *is* the feature, so `Insert` and `Update` are real here
+       * rather than `never`. They name only the two fields a column grant
+       * allows — `created_by` defaults to auth.uid() and is not insertable, so
+       * who made a list is something the database records rather than
+       * something the request gets to claim.
+       */
+      email_lists: {
+        Row: {
+          id: string;
+          name: string;
+          description: string | null;
+          created_by: string | null;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          name: string;
+          description?: string | null;
+        };
+        Update: {
+          name?: string;
+          description?: string | null;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'email_lists_created_by_fkey';
+            columns: ['created_by'];
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          }
+        ];
+      };
+
+      /**
+       * Who is in a list: a pair of ids and two stamps, nothing else.
+       *
+       * No copy of the address and no copy of `subscribed` — both are read
+       * from email_contacts every time a send resolves this list, which is
+       * what stops membership becoming a second, staler answer to "may we
+       * write to this person". `Update` is `never` because changing either id
+       * would be one membership leaving and another arriving while keeping the
+       * original `added_at`; delete and insert instead.
+       */
+      email_list_members: {
+        Row: {
+          list_id: string;
+          contact_id: string;
+          added_by: string | null;
+          added_at: string;
+        };
+        Insert: {
+          list_id: string;
+          contact_id: string;
+        };
+        Update: never;
+        Relationships: [
+          {
+            foreignKeyName: 'email_list_members_list_id_fkey';
+            columns: ['list_id'];
+            referencedRelation: 'email_lists';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'email_list_members_contact_id_fkey';
+            columns: ['contact_id'];
+            referencedRelation: 'email_contacts';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'email_list_members_added_by_fkey';
+            columns: ['added_by'];
+            referencedRelation: 'profiles';
             referencedColumns: ['id'];
           }
         ];

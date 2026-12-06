@@ -11,7 +11,8 @@ with pawtx_tables(name) as (
          ('service_log'), ('legal_documents'), ('legal_document_versions'),
          ('volunteer_applications'), ('document_signatures'), ('volunteer_certificates'),
          ('rate_limit_hits'), ('event_volunteers'),
-         ('email_contacts'), ('email_campaigns'), ('email_campaign_recipients')
+         ('email_contacts'), ('email_campaigns'), ('email_campaign_recipients'),
+         ('email_lists'), ('email_list_members')
 ),
 -- Таблицы с персональными данными: заявки, подписи, часы, сертификаты, RSVP,
 -- донаты, обращения. Ни у одной не должно быть политики для роли anon —
@@ -27,20 +28,26 @@ with pawtx_tables(name) as (
 -- одном месте и без привязки к событию; политика для anon выгрузила бы весь
 -- список целиком одним запросом. В email_campaigns и email_campaign_recipients
 -- лежит, кому и что было отправлено.
+--
+-- Списки — туда же, и email_lists в этом списке не по инерции. В
+-- email_list_members лежат ссылки на строки с именами и адресами, а в самих
+-- названиях списков («Трудные родители», «Бывшие жертвователи») про людей
+-- сказано иногда больше, чем в адресах.
 private_tables(name) as (
   values ('profiles'), ('rsvps'), ('donations'), ('contact_messages'),
          ('shift_signups'), ('service_log'), ('volunteer_applications'),
          ('document_signatures'), ('volunteer_certificates'),
          ('rate_limit_hits'), ('event_volunteers'),
-         ('email_contacts'), ('email_campaigns'), ('email_campaign_recipients')
+         ('email_contacts'), ('email_campaigns'), ('email_campaign_recipients'),
+         ('email_lists'), ('email_list_members')
 ),
 expected(ord, name, want, got) as (
-  select 1, 'Таблиц создано', '19',
+  select 1, 'Таблиц создано', '21',
     (select count(*) from pg_tables
       where schemaname = 'public'
         and tablename in (select name from pawtx_tables))
   union all
-  select 2, 'RLS включён на всех таблицах', '19',
+  select 2, 'RLS включён на всех таблицах', '21',
     (select count(*) from pg_tables
       where schemaname = 'public' and rowsecurity
         and tablename in (select name from pawtx_tables))
@@ -290,6 +297,33 @@ expected(ord, name, want, got) as (
       where table_schema = 'public' and table_name = 'email_contacts'
         and privilege_type = 'INSERT'
         and grantee in ('anon', 'authenticated'))
+  union all
+  -- Свои списки — единственное в рассылке, что браузер пишет сам: создать
+  -- список и есть сама функция. Поэтому права тут не сняты целиком, а выданы
+  -- по колонкам, и проверка про те две, которых в этом перечне быть не
+  -- должно: created_by и added_by по умолчанию равны auth.uid(). Разреши их
+  -- запись — и «кто это сделал» перестанет быть словами базы о сессии и
+  -- станет тем, что запрос пожелал сообщить; это единственный след, по
+  -- которому потом разбирают, откуда в списке взялся адрес.
+  select 35, 'Автора списка подделать нельзя', '0',
+    (select count(*) from information_schema.column_privileges
+      where table_schema = 'public'
+        and table_name in ('email_lists', 'email_list_members')
+        and column_name in ('created_by', 'added_by')
+        and privilege_type in ('INSERT', 'UPDATE')
+        and grantee in ('anon', 'authenticated'))
+  union all
+  -- Колонка, которой держится обещание «никто не получит письмо дважды».
+  -- send-broadcast пишет в неё ключ идемпотентности партии ДО того, как
+  -- отправит её, и на следующем проходе собирает партию по этой колонке, а не
+  -- заново по очереди. Без колонки ключ считается от того, кто подписан
+  -- сейчас, — а отписка приходит как раз из подвала этого самого письма, и
+  -- сотня уже получивших получает его второй раз.
+  select 36, 'Партия рассылки фиксируется в базе', '1',
+    (select count(*) from information_schema.columns
+      where table_schema = 'public'
+        and table_name = 'email_campaign_recipients'
+        and column_name = 'batch_key')
 )
 select
   name    as "Проверка",

@@ -4,12 +4,15 @@ import {
   BellOff,
   Check,
   Download,
+  FolderPlus,
+  ListChecks,
   Mail,
   Plus,
   RotateCcw,
   Search,
   Send,
   Trash2,
+  Upload,
   Users,
   X
 } from 'lucide-react';
@@ -24,6 +27,10 @@ import {
   setEmailContactSubscribed,
   type BroadcastProgress
 } from '../../lib/api/emailContacts';
+import { addContactsToList, fetchEmailLists } from '../../lib/api/emailLists';
+import { ContactPicker } from './mailing/ContactPicker';
+import { ImportPanel } from './mailing/ImportPanel';
+import { ListsPanel } from './mailing/ListsPanel';
 import { downloadCsv, toCsv } from '../../lib/api/admin';
 import { emailEnabled } from '../../lib/features';
 import { EVENT_TIME_ZONE } from '../../lib/formatEventDate';
@@ -32,7 +39,8 @@ import type {
   BroadcastAudience,
   EmailCampaign,
   EmailContact,
-  EmailContactSource
+  EmailContactSource,
+  EmailList
 } from '../../types';
 
 const formatDateTime = (iso: string) =>
@@ -159,7 +167,14 @@ type AudienceCounts = Partial<Record<BroadcastAudience, number>>;
 const CONTACT_PAGE_SIZE = 500;
 
 const audienceLabel = (value: BroadcastAudience) =>
-  AUDIENCES.find((option) => option.value === value)?.label ?? value;
+  // 'list' is not in AUDIENCES, and cannot be: which lists exist is a question
+  // for the database, so they are added to the dropdown at render time. This
+  // is the fallback wording for the one place that has only the stored
+  // audience to go on — the campaign history, which prints the list's own
+  // remembered name beside it.
+  value === 'list'
+    ? 'A list you made'
+    : (AUDIENCES.find((option) => option.value === value)?.label ?? value);
 
 const CAMPAIGN_STATUS: Record<EmailCampaign['status'], { label: string; className: string }> = {
   sending: { label: 'Sending', className: 'bg-amber-100 text-amber-900 border border-amber-300' },
@@ -206,7 +221,7 @@ const NOT_INSTALLED_MESSAGE =
 export const MailingAdmin: React.FC = () => {
   const adminEmail = useAppStore((state) => state.volunteer?.email);
 
-  const [view, setView] = useState<'contacts' | 'compose'>('contacts');
+  const [view, setView] = useState<'contacts' | 'lists' | 'compose'>('contacts');
 
   const [contacts, setContacts] = useState<EmailContact[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -218,6 +233,19 @@ export const MailingAdmin: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState<'all' | 'subscribed' | 'unsubscribed'>('all');
   const [busyId, setBusyId] = useState<string | null>(null);
 
+  const [lists, setLists] = useState<EmailList[]>([]);
+  const [isLoadingLists, setIsLoadingLists] = useState(true);
+
+  // Ticked rows on the addresses screen, and where they are going. Cleared
+  // whenever the list behind them is reloaded, so the count beside "selected"
+  // can never describe rows that are no longer on the screen.
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [bulkListId, setBulkListId] = useState('');
+  const [isBulkSaving, setIsBulkSaving] = useState(false);
+  /** Something that went right, which an error banner has no way of saying. */
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const [isImportOpen, setIsImportOpen] = useState(false);
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [newEmail, setNewEmail] = useState('');
   const [newName, setNewName] = useState('');
@@ -228,7 +256,18 @@ export const MailingAdmin: React.FC = () => {
   const [body, setBody] = useState('');
   const [audience, setAudience] = useState<BroadcastAudience>('all');
   const [audienceEmail, setAudienceEmail] = useState('');
+  const [audienceListId, setAudienceListId] = useState('');
   const [counts, setCounts] = useState<AudienceCounts>({});
+  /**
+   * The exact number a send to the chosen list would reach.
+   *
+   * Read separately from `counts`, and from the database rather than from the
+   * list card's own figure: the cards count membership rows the browser
+   * fetched, while this asks Postgres for a count under the same two
+   * conditions the send applies. The number in the confirm dialog has to be
+   * the second kind.
+   */
+  const [listCount, setListCount] = useState<number | undefined>(undefined);
   const [isSending, setIsSending] = useState(false);
   const [progress, setProgress] = useState<BroadcastProgress | null>(null);
   const [outcome, setOutcome] = useState<BroadcastProgress | null>(null);
@@ -252,6 +291,9 @@ export const MailingAdmin: React.FC = () => {
   const loadContacts = useCallback(async () => {
     setIsLoading(true);
     setError(null);
+    // The rows are about to be replaced, and a selection of ids whose rows are
+    // no longer shown is a bulk action aimed at people nobody can see.
+    setSelectedIds([]);
     try {
       setContacts(
         await fetchEmailContacts({
@@ -272,6 +314,33 @@ export const MailingAdmin: React.FC = () => {
   useEffect(() => {
     void loadContacts();
   }, [loadContacts]);
+
+  /**
+   * The lists, loaded once for all three views rather than per view.
+   *
+   * All three need them: the addresses screen puts ticked rows into one, the
+   * lists screen is them, and the composer offers them as audiences. Reloaded
+   * by hand after anything changes them, which is cheap — a handful of rows
+   * and one paged pass over the memberships.
+   */
+  const loadLists = useCallback(async () => {
+    setIsLoadingLists(true);
+    try {
+      setLists(await fetchEmailLists());
+    } catch (loadError) {
+      console.error('[PAWTX] Failed to load the mailing lists', loadError);
+      // Same narrow 42P01 handling as the addresses: this tab ships before the
+      // migration necessarily has, and "could not load" sends whoever reads it
+      // hunting for a bug in the panel instead of to the runbook.
+      if (isMissingTable(loadError)) setError(NOT_INSTALLED_MESSAGE);
+    } finally {
+      setIsLoadingLists(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadLists();
+  }, [loadLists]);
 
   const loadCampaigns = useCallback(async () => {
     try {
@@ -325,10 +394,84 @@ export const MailingAdmin: React.FC = () => {
     };
   }, [view, loadCampaigns]);
 
+  /**
+   * Counted on its own, because the audience it belongs to is chosen rather
+   * than fixed: `counts` is filled once per visit to the composer for the five
+   * built-in audiences, while this changes every time a different list is
+   * picked. Left undefined on failure, so the screen says "could not be read"
+   * rather than showing a reassuring zero.
+   */
+  useEffect(() => {
+    if (view !== 'compose' || audience !== 'list' || !audienceListId) {
+      setListCount(undefined);
+      return;
+    }
+
+    let cancelled = false;
+
+    void (async () => {
+      try {
+        const count = await fetchAudienceCount('list', audienceListId);
+        if (!cancelled) setListCount(count);
+      } catch (countError) {
+        console.error('[PAWTX] Could not count the list', countError);
+        if (!cancelled) setListCount(undefined);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [view, audience, audienceListId]);
+
   const subscribedCount = useMemo(
     () => contacts.filter((contact) => contact.subscribed).length,
     [contacts]
   );
+
+  const chosenList = useMemo(
+    () => lists.find((list) => list.id === audienceListId) ?? null,
+    [lists, audienceListId]
+  );
+
+  const toggleSelected = (id: string) => {
+    setNotice(null);
+    setSelectedIds((current) =>
+      current.includes(id) ? current.filter((value) => value !== id) : [...current, id]
+    );
+  };
+
+  /**
+   * Puts the ticked addresses in a list.
+   *
+   * The write is `on conflict do nothing` against the membership primary key,
+   * so selecting people who are already in that list is not an error and not a
+   * duplicate — which matters, because the natural way to use this screen is
+   * to search, tick, add, search again, and tick somebody twice on the way.
+   */
+  const addSelectedToList = async () => {
+    const list = lists.find((candidate) => candidate.id === bulkListId);
+    if (!list || selectedIds.length === 0) return;
+
+    const count = selectedIds.length;
+    setIsBulkSaving(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await addContactsToList(list.id, selectedIds);
+      setSelectedIds([]);
+      setNotice(
+        `${count} ${count === 1 ? 'address' : 'addresses'} added to "${list.name}". Anybody ` +
+          'already in it stayed as they were.'
+      );
+      await loadLists();
+    } catch (saveError) {
+      console.error('[PAWTX] Could not add contacts to a list', saveError);
+      setError('Those addresses could not be added to the list.');
+    } finally {
+      setIsBulkSaving(false);
+    }
+  };
 
   const handleAdd = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -453,7 +596,8 @@ export const MailingAdmin: React.FC = () => {
     );
   };
 
-  const plannedCount = audience === 'single' ? 1 : counts[audience];
+  const plannedCount =
+    audience === 'single' ? 1 : audience === 'list' ? listCount : counts[audience];
   const canCompose = subject.trim().length > 0 && body.trim().length > 0;
 
   const handleTest = async () => {
@@ -496,6 +640,10 @@ export const MailingAdmin: React.FC = () => {
       setSendError('Enter the address to send to.');
       return;
     }
+    if (audience === 'list' && !audienceListId) {
+      setSendError('Choose which list to send to.');
+      return;
+    }
 
     /*
      * The count is the whole decision. "Send to everybody" and "send to four
@@ -511,9 +659,17 @@ export const MailingAdmin: React.FC = () => {
           ? 'an unknown number of addresses — the count could not be read'
           : `${plannedCount} ${plannedCount === 1 ? 'address' : 'addresses'}`;
 
+    // The list's own name, not the generic label. "Audience: a list you made"
+    // in front of somebody about to mail nineteen people is this dialog
+    // failing at the one job it has.
+    const audienceText =
+      audience === 'list'
+        ? `the list "${chosenList?.name ?? audienceListId}"`
+        : audienceLabel(audience);
+
     const confirmed = window.confirm(
       `Send "${subject.trim()}" to ${countText}?\n\n` +
-        `Audience: ${audienceLabel(audience)}\n\n` +
+        `Audience: ${audienceText}\n\n` +
         'An email cannot be recalled once it has gone out.'
     );
     if (!confirmed) return;
@@ -542,7 +698,8 @@ export const MailingAdmin: React.FC = () => {
           subject: subject.trim(),
           body: body.trim(),
           audience,
-          audienceEmail: audience === 'single' ? audienceEmail.trim() : undefined
+          audienceEmail: audience === 'single' ? audienceEmail.trim() : undefined,
+          audienceListId: audience === 'list' ? audienceListId : undefined
         },
         (passProgress) => {
           started = true;
@@ -586,6 +743,25 @@ export const MailingAdmin: React.FC = () => {
   };
 
   const selectedAudience = AUDIENCES.find((option) => option.value === audience);
+
+  /**
+   * What the chosen audience means, in words, including for a list.
+   *
+   * A list that has gone missing gets its own sentence rather than a blank:
+   * the dropdown then shows nothing selected, and "choose another audience" is
+   * the only honest reading of that state. It happens when a list is deleted
+   * in another tab, or on the Lists tab after the composer was opened.
+   */
+  const audienceHint =
+    audience === 'list'
+      ? chosenList
+        ? `Everybody in "${chosenList.name}" who has not unsubscribed. ${
+            chosenList.memberCount - chosenList.sendableCount > 0
+              ? `${chosenList.memberCount - chosenList.sendableCount} of its ${chosenList.memberCount} members will be left out.`
+              : 'All of its members can be written to.'
+          }`
+        : 'That list is no longer there — choose another audience.'
+      : selectedAudience?.hint;
   const hasFilters = debouncedSearch !== '' || sourceFilter !== 'all' || statusFilter !== 'all';
 
   return (
@@ -608,6 +784,7 @@ export const MailingAdmin: React.FC = () => {
         <div className="inline-flex rounded-full bg-parchment border border-warm-taupe p-1">
           {[
             { value: 'contacts' as const, label: 'Addresses', icon: Users },
+            { value: 'lists' as const, label: 'Lists', icon: ListChecks },
             { value: 'compose' as const, label: 'Write an email', icon: Send }
           ].map(({ value, label, icon: Icon }) => (
             <button
@@ -630,6 +807,13 @@ export const MailingAdmin: React.FC = () => {
         <div role="alert" className="pawtx-callout">
           <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
           <span className="font-semibold">{error}</span>
+        </div>
+      )}
+
+      {notice && (
+        <div role="status" className="pawtx-callout-olive">
+          <Check className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+          <span className="font-semibold">{notice}</span>
         </div>
       )}
 
@@ -706,7 +890,28 @@ export const MailingAdmin: React.FC = () => {
             <div className="flex items-center gap-2 flex-wrap">
               <button
                 type="button"
-                onClick={() => setIsAddOpen((open) => !open)}
+                onClick={() => {
+                  setIsImportOpen((open) => !open);
+                  setIsAddOpen(false);
+                  setNotice(null);
+                }}
+                aria-expanded={isImportOpen}
+                className="py-2 px-4 rounded-full font-bold text-xs uppercase tracking-widest text-graphite bg-parchment hover:bg-warm-taupe border border-warm-taupe transition-colors cursor-pointer flex items-center gap-2"
+              >
+                {isImportOpen ? (
+                  <X className="w-3.5 h-3.5" aria-hidden="true" />
+                ) : (
+                  <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                )}
+                <span>{isImportOpen ? 'Cancel import' : 'Import'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setIsAddOpen((open) => !open);
+                  setIsImportOpen(false);
+                }}
                 aria-expanded={isAddOpen}
                 className="py-2 px-4 rounded-full font-bold text-xs uppercase tracking-widest text-graphite bg-parchment hover:bg-warm-taupe border border-warm-taupe transition-colors cursor-pointer flex items-center gap-2"
               >
@@ -736,6 +941,78 @@ export const MailingAdmin: React.FC = () => {
               one request brings back. There may be older ones — search for the address or the
               name to find them.
             </p>
+          )}
+
+          {isImportOpen && (
+            <ImportPanel
+              lists={lists}
+              onClose={() => setIsImportOpen(false)}
+              onListCreated={() => void loadLists()}
+              onImported={(result, listName) => {
+                setNotice(
+                  `${result.accepted} ${result.accepted === 1 ? 'address' : 'addresses'} ` +
+                    `imported, ${result.created} of them new` +
+                    (listName ? ` and ${result.addedToList} put in "${listName}"` : '') +
+                    '.'
+                );
+                // Both, and in this order: the addresses screen behind the
+                // panel is now wrong, and so are the list counts.
+                void loadContacts();
+                void loadLists();
+              }}
+            />
+          )}
+
+          {/* Only while something is ticked. A bar that is always there is a
+              bar people stop seeing, and this one is about to write to the
+              database on behalf of rows they chose. */}
+          {selectedIds.length > 0 && (
+            <div className="bg-aged-paper border border-terracotta/40 rounded-2xl p-4 flex items-center gap-3 flex-wrap">
+              <span className="text-xs font-bold uppercase tracking-wider text-graphite">
+                {selectedIds.length} selected
+              </span>
+
+              {lists.length === 0 ? (
+                <span className="text-xs text-charcoal">
+                  There are no lists yet — make one on the Lists tab, then come back.
+                </span>
+              ) : (
+                <>
+                  <select
+                    value={bulkListId}
+                    onChange={(event) => setBulkListId(event.target.value)}
+                    aria-label="Which list to add the selected addresses to"
+                    className="pawtx-field sm:w-auto"
+                  >
+                    <option value="">Choose a list…</option>
+                    {lists.map((list) => (
+                      <option key={list.id} value={list.id}>
+                        {list.name} — {list.memberCount}{' '}
+                        {list.memberCount === 1 ? 'person' : 'people'}
+                      </option>
+                    ))}
+                  </select>
+
+                  <button
+                    type="button"
+                    onClick={() => void addSelectedToList()}
+                    disabled={!bulkListId || isBulkSaving}
+                    className="pawtx-cta flex items-center gap-2 disabled:cursor-not-allowed"
+                  >
+                    <FolderPlus className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>{isBulkSaving ? 'Adding…' : 'Add to list'}</span>
+                  </button>
+                </>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setSelectedIds([])}
+                className="pawtx-cta-outline"
+              >
+                Clear
+              </button>
+            </div>
           )}
 
           {isAddOpen && (
@@ -814,6 +1091,23 @@ export const MailingAdmin: React.FC = () => {
               <table className="w-full text-sm">
                 <thead className="bg-parchment text-xs uppercase tracking-wider text-charcoal">
                   <tr>
+                    <th className="text-left p-4 w-10">
+                      {/* Ticks what is on the screen, which is what the
+                          filters brought back — never "the whole list", a
+                          promise this page is in no position to keep. */}
+                      <input
+                        type="checkbox"
+                        checked={selectedIds.length === contacts.length && contacts.length > 0}
+                        onChange={(event) => {
+                          setNotice(null);
+                          setSelectedIds(
+                            event.target.checked ? contacts.map((contact) => contact.id) : []
+                          );
+                        }}
+                        aria-label="Select every address shown"
+                        className="w-4 h-4 accent-terracotta cursor-pointer"
+                      />
+                    </th>
                     <th className="text-left p-4">Address</th>
                     <th className="text-left p-4">Where from</th>
                     <th className="text-left p-4">Language</th>
@@ -830,6 +1124,16 @@ export const MailingAdmin: React.FC = () => {
 
                     return (
                       <tr key={contact.id} className="border-t border-warm-taupe align-top">
+                        <td className="p-4">
+                          <input
+                            type="checkbox"
+                            checked={selectedIds.includes(contact.id)}
+                            onChange={() => toggleSelected(contact.id)}
+                            aria-label={`Select ${contact.email}`}
+                            className="w-4 h-4 accent-terracotta cursor-pointer"
+                          />
+                        </td>
+
                         <td className="p-4">
                           <a
                             href={`mailto:${contact.email}`}
@@ -956,6 +1260,22 @@ export const MailingAdmin: React.FC = () => {
             </div>
           )}
         </>
+      ) : view === 'lists' ? (
+        <ListsPanel
+          lists={lists}
+          isLoading={isLoadingLists}
+          onReload={loadLists}
+          onWriteTo={(listId) => {
+            // Straight into the composer with this list chosen. The three
+            // clicks it saves are not the point: picking the list again from a
+            // dropdown is where somebody picks the one above it.
+            setAudience('list');
+            setAudienceListId(listId);
+            setOutcome(null);
+            setSendError(null);
+            setView('compose');
+          }}
+        />
       ) : (
         <>
           {!emailEnabled ? (
@@ -1037,11 +1357,24 @@ export const MailingAdmin: React.FC = () => {
                 <label className="pawtx-label" htmlFor="broadcast-audience">
                   Send to
                 </label>
+                {/* One control for both kinds of audience, with the lists in
+                    their own group. A second dropdown that only appears once
+                    "a list" is chosen is one more state to get wrong, and the
+                    count belongs beside the name either way. The value for a
+                    list carries its id, which is why it is parsed below
+                    rather than cast. */}
                 <select
                   id="broadcast-audience"
-                  value={audience}
+                  value={audience === 'list' ? `list:${audienceListId}` : audience}
                   onChange={(e) => {
-                    setAudience(e.target.value as BroadcastAudience);
+                    const raw = e.target.value;
+                    if (raw.startsWith('list:')) {
+                      setAudience('list');
+                      setAudienceListId(raw.slice('list:'.length));
+                    } else {
+                      setAudience(raw as BroadcastAudience);
+                      setAudienceListId('');
+                    }
                     setOutcome(null);
                   }}
                   disabled={isSending}
@@ -1060,10 +1393,19 @@ export const MailingAdmin: React.FC = () => {
                       </option>
                     );
                   })}
+
+                  {lists.length > 0 && (
+                    <optgroup label="Lists you made">
+                      {lists.map((list) => (
+                        <option key={list.id} value={`list:${list.id}`}>
+                          {list.name} — {list.sendableCount}{' '}
+                          {list.sendableCount === 1 ? 'address' : 'addresses'}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
                 </select>
-                {selectedAudience && (
-                  <p className="text-xs text-charcoal mt-1">{selectedAudience.hint}</p>
-                )}
+                {audienceHint && <p className="text-xs text-charcoal mt-1">{audienceHint}</p>}
               </div>
 
               {audience === 'single' && (
@@ -1071,31 +1413,23 @@ export const MailingAdmin: React.FC = () => {
                   <label className="pawtx-label" htmlFor="broadcast-single">
                     Address
                   </label>
-                  <input
-                    id="broadcast-single"
-                    type="email"
-                    list="broadcast-single-options"
-                    value={audienceEmail}
-                    onChange={(e) => setAudienceEmail(e.target.value)}
-                    disabled={isSending}
-                    aria-describedby="broadcast-single-help"
-                    className="pawtx-field"
-                  />
-                  {/* Autocomplete, and deliberately not a check. What loaded
-                      under the other view is a filtered slice, so an address
-                      missing from it is not an address missing from the list,
-                      and refusing it here would block a legitimate send on a
-                      guess. The real rule lives in the function: it will only
-                      write to an address already on the list, because a
+                  {/* A search against the whole list, not a datalist of
+                      whatever the addresses screen had loaded — and
+                      deliberately still not a check. Typing an address in full
+                      is allowed: the real rule lives in the function, which
+                      writes only to an address already on the list, because a
                       send-to-anybody box would turn a stolen admin session
                       into an open relay. */}
-                  <datalist id="broadcast-single-options">
-                    {contacts.map((contact) => (
-                      <option key={contact.id} value={contact.email} />
-                    ))}
-                  </datalist>
+                  <ContactPicker
+                    id="broadcast-single"
+                    value={audienceEmail}
+                    onChange={setAudienceEmail}
+                    disabled={isSending}
+                    describedBy="broadcast-single-help"
+                  />
                   <p id="broadcast-single-help" className="text-xs text-charcoal mt-1">
-                    Has to be an address already on the list — anything else is refused.
+                    Has to be an address already on the list — anything else is refused. Start
+                    typing to search every address, not just the ones on the other tab.
                   </p>
                 </div>
               )}
@@ -1230,7 +1564,11 @@ export const MailingAdmin: React.FC = () => {
                           </div>
                           <div className="text-xs text-charcoal mt-0.5">
                             {audienceLabel(campaign.audience)}
-                            {campaign.audienceEmail ? ` · ${campaign.audienceEmail}` : ''} ·{' '}
+                            {campaign.audienceEmail ? ` · ${campaign.audienceEmail}` : ''}
+                            {/* The name the campaign stored, not a lookup: the
+                                list may well have been deleted since, and this
+                                row is the record of where the letter went. */}
+                            {campaign.audienceListName ? ` · ${campaign.audienceListName}` : ''} ·{' '}
                             {formatDateTime(campaign.createdAt)}
                           </div>
                         </div>

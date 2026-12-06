@@ -106,13 +106,21 @@ comment on column public.email_contacts.subscribed is
 comment on column public.email_contacts.unsubscribe_token is
   'The only credential the one-click unsubscribe footer carries. Not writable from the browser (see the column grant below) — rewriting it would break the unsubscribe link in mail already sitting in somebody''s inbox.';
 
--- What the admin list screen reads: addresses most recently seen first. NOT
--- what a broadcast reads — `fetchAudience` orders by `email`, deliberately,
--- because the idempotency key of a batch is reproduced from a fixed order and
+-- For the admin list screen's "Subscribed" filter: addresses most recently
+-- seen first, among the ones that can still be written to.
+--
+-- Be precise about what being partial costs. That screen opens on "Everyone",
+-- and an unfiltered `order by last_seen_at desc` cannot use an index with a
+-- WHERE clause on it — so the default view sorts the table and this index does
+-- nothing for it. That is the right trade at this size, where the sort is a
+-- few thousand rows, and the alternative is an index over the half of the
+-- table nobody ever orders by date: the unsubscribed rows, which only grow and
+-- are read by one filter that does not care what order they come in.
+--
+-- It is NOT what a broadcast reads. `fetchAudience` orders by `email`, because
 -- `last_seen_at` moves under a running campaign every time somebody books
--- something. Partial on `subscribed`, so it serves that screen's default and
--- its "Subscribed" filter rather than the unsubscribed rows, which are the
--- part of this table that only grows.
+-- something, and a queue written in an order that shifts is a queue nobody can
+-- read back.
 create index if not exists email_contacts_last_seen_idx
   on public.email_contacts (last_seen_at desc)
   where subscribed;
@@ -428,9 +436,16 @@ grant execute on function public.email_contact_upsert(text, text, text, text)
 -- roll back an RSVP, a donation, a signature or somebody's shift signup.
 --
 -- The arguments come from TG_ARGV rather than being inferred from the table,
--- because the column names genuinely differ (donations spells it donor_email,
--- document_signatures signer_email) and guessing would turn a renamed column
--- into a silent hole in the list instead of an error in the trigger.
+-- because the column names genuinely differ: donations spells it donor_email,
+-- document_signatures signer_email, rsvps carries two.
+--
+-- Getting one wrong is silent, and the comment that used to stand here claimed
+-- the opposite. The lookup below is a json one, so a column that is not there
+-- yields null, the upsert declines a row with no address, and nothing is
+-- raised — no error, not even the warning at the bottom of this function. A
+-- source whose column is renamed therefore stops feeding the list and says so
+-- nowhere. These four lines are the record of which column each trigger reads,
+-- and the first place to look when one source stops arriving.
 --   TG_ARGV[0]  source label
 --   TG_ARGV[1]  email column
 --   TG_ARGV[2]  name column, or '' when the table has none

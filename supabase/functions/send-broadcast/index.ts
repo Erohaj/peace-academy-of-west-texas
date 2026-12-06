@@ -82,12 +82,22 @@ const BATCH_SIZE = 100;
  * so an invocation could comfortably do several times this. A list beyond a
  * thousand therefore takes more passes than it needs to. That is an acceptable
  * price for reading the queue once per invocation, in one order, which is what
- * `batchIdempotencyKey` needs to reproduce a batch; it is not a free one.
+ * the batch slicing is built on; it is not a free one. A batch already claimed
+ * in the database (`batch_key`) is reconstructed from that column instead, so
+ * it survives this window moving under it.
  */
 const MAX_PENDING_PER_CALL = 1000;
 
 /** One page of an audience `select`, for the same reason. */
 const SELECT_PAGE = 1000;
+
+/**
+ * Contacts looked up by id in one request when resolving a list audience.
+ *
+ * A hundred uuids is about four kilobytes of query string, which is a URL
+ * every proxy between here and Postgres will accept; a thousand is not.
+ */
+const LIST_LOOKUP_CHUNK = 100;
 
 /** A list size that means something has gone wrong, not a big mailing. */
 const MAX_AUDIENCE = 50_000;
@@ -132,7 +142,11 @@ const AUDIENCE_SOURCES: Record<string, string[] | null> = {
   donors: ['donation'],
   volunteers: ['application', 'event_volunteer', 'account'],
   contacts: ['contact'],
-  single: null
+  single: null,
+  // Resolved from email_list_members instead of from `sources`, because a list
+  // is not something anybody did — it is a grouping staff wrote down. Null
+  // here means "this map does not decide it"; `fetchListAudience` does.
+  list: null
 };
 
 /** Mirrors the CHECK constraints, so an admin gets a sentence not a SQLSTATE. */
@@ -144,6 +158,8 @@ interface BroadcastPayload {
   body?: string;
   audience?: string;
   audienceEmail?: string;
+  /** For audience 'list': the id, never a set of addresses. */
+  audienceListId?: string;
   test?: boolean;
   campaignId?: string;
 }
@@ -183,6 +199,15 @@ interface PendingRecipient {
     subscribed: boolean;
     bounced_at: string | null;
   } | null;
+  /**
+   * The Idempotency-Key of the Resend request this row was already posted in,
+   * or null for a row nothing has claimed yet.
+   *
+   * Written before the request goes out, which is the whole point: it is how a
+   * later pass rebuilds a batch as the set that was actually posted rather
+   * than re-slicing a queue that has moved underneath it.
+   */
+  batch_key: string | null;
 }
 
 type Refusal = { error: string; status: number };
@@ -352,6 +377,12 @@ async function openCampaign(
 
   let members: AudienceMember[];
   let audienceEmail: string | null = null;
+  let audienceListId: string | null = null;
+  // Copied onto the campaign beside the id, because the id is a live
+  // reference that goes null the day somebody tidies up their lists, and a
+  // history row reading "sent to a list" with no name is not a record of
+  // anything.
+  let audienceListName: string | null = null;
 
   if (isTest) {
     // The requested recipient is ignored, not validated. This is the one path
@@ -380,6 +411,43 @@ async function openCampaign(
         status: 400
       };
     }
+  } else if (audience === 'list') {
+    const listId = (payload.audienceListId ?? '').trim();
+    // Checked here rather than left to Postgres, which answers 22P02 for
+    // anything that is not a uuid — a 500 where this is plainly a 400.
+    if (!UUID_PATTERN.test(listId)) {
+      return { error: 'Choose a list to send to', status: 400 };
+    }
+
+    const { data: list, error: listError } = await admin
+      .from('email_lists')
+      .select('id, name')
+      .eq('id', listId)
+      .maybeSingle();
+
+    if (listError) {
+      console.error('[PAWTX] Could not load the list', listError);
+      return { error: 'Could not read that list', status: 500 };
+    }
+    if (!list) {
+      // Deleted between the panel loading it and Send being pressed. Worth its
+      // own sentence: "no subscribed contacts" would send somebody looking at
+      // the members of a list that is not there any more.
+      return { error: 'That list no longer exists', status: 400 };
+    }
+
+    audienceListId = list.id;
+    audienceListName = list.name;
+    members = await fetchListAudience(admin, list.id);
+
+    if (members.length === 0) {
+      return {
+        error:
+          `Nobody on "${list.name}" can be written to — either it is empty, or everybody ` +
+          'in it has unsubscribed or is marked as bouncing',
+        status: 400
+      };
+    }
   } else {
     members = await fetchAudience(admin, audience, null);
     if (members.length === 0) {
@@ -397,6 +465,8 @@ async function openCampaign(
       body,
       audience,
       audience_email: audienceEmail,
+      audience_list_id: audienceListId,
+      audience_list_name: audienceListName,
       status: 'sending',
       recipient_count: members.length,
       is_test: isTest,
@@ -572,6 +642,69 @@ async function fetchAudience(
   return members;
 }
 
+/**
+ * Every address in a named list that can currently be written to.
+ *
+ * Read in two steps rather than as one join, and that is a deliberate trade.
+ * The membership rows and the contacts are paged separately, each advancing by
+ * what came back — the same rule `fetchAudience` follows and for the same
+ * reason — so neither can quietly return half of itself. A join would be one
+ * request and would put the correctness of a mailing on PostgREST's handling
+ * of a filtered embedded resource under paging, which is a thing to look up
+ * rather than a thing to rely on.
+ *
+ * `subscribed` and `bounced_at` are read from `email_contacts`, never from the
+ * membership row — which holds no copy of either. Being in a list is not
+ * permission to write to somebody; it only narrows who is asked.
+ */
+async function fetchListAudience(
+  admin: SupabaseClient,
+  listId: string
+): Promise<AudienceMember[]> {
+  const contactIds: string[] = [];
+  let from = 0;
+
+  while (from < MAX_AUDIENCE) {
+    const { data, error } = await admin
+      .from('email_list_members')
+      .select('contact_id')
+      .eq('list_id', listId)
+      .order('contact_id')
+      .range(from, from + SELECT_PAGE - 1);
+
+    if (error) throw error;
+
+    const page = (data ?? []) as { contact_id: string }[];
+    contactIds.push(...page.map((row) => row.contact_id));
+
+    if (page.length === 0) break;
+    from += page.length;
+  }
+
+  const members: AudienceMember[] = [];
+
+  for (let offset = 0; offset < contactIds.length; offset += LIST_LOOKUP_CHUNK) {
+    const { data, error } = await admin
+      .from('email_contacts')
+      .select('id, email, full_name, language, unsubscribe_token')
+      .in('id', contactIds.slice(offset, offset + LIST_LOOKUP_CHUNK))
+      .eq('subscribed', true)
+      .is('bounced_at', null);
+
+    if (error) throw error;
+    members.push(...((data ?? []) as AudienceMember[]));
+  }
+
+  // Sorted so the queue is written in address order, like every other
+  // audience. Nothing depends on it — the batches are sliced from a Postgres
+  // `order by email` on the queue itself, and a claimed batch is rebuilt from
+  // `batch_key` — but a queue in an arbitrary order is harder to read back
+  // when somebody is checking who a campaign went to.
+  members.sort((a, b) => (a.email < b.email ? -1 : a.email > b.email ? 1 : 0));
+
+  return members;
+}
+
 /** Module-level, so two campaigns in one isolate still pace as one sender. */
 let lastRequestAt = 0;
 
@@ -608,19 +741,15 @@ function sleep(ms: number): Promise<void> {
  * It is handed the set that is actually posted, never a superset: Resend
  * answers a repeated key carrying a different body with 409, not a replay.
  *
- * Two things outside this function keep "the same set" reproducible, and both
- * are easy to undo by accident. `deliverPending` reads the pending rows once,
- * ordered by email, and slices that list. And nothing leaves `pending` until
- * the batch it belongs to has been recorded — otherwise the next pass slices a
- * shorter queue and every boundary after the departed row moves.
- *
- * One gap remains and is not closed here: an unsubscribe that arrives between
- * a failed recording and the retry legitimately shrinks `sendable`, which
- * changes the key. Closing it properly means freezing the batch in the
- * database — writing the key onto the rows before the send, so the retry
- * reconstructs the request rather than recomputing it — and that needs a
- * column this schema does not have yet. It is written down in
- * docs/mailing-list.md rather than left as a surprise.
+ * This function is only half the guarantee, and it is the half that cannot
+ * stand on its own. A key computed from whoever is sendable *now* is a key
+ * that moves when somebody unsubscribes from the footer of this very mailing
+ * — which is exactly the moment a retry is most likely — and a moved key is a
+ * second delivery to the ninety-nine people in the batch who already have the
+ * letter. So the result is written onto the rows before the request goes out
+ * (`claimBatch`), and a later pass reads it back rather than recomputing it
+ * (`deliverPending`). This function is therefore called once per batch, for a
+ * batch nothing has claimed yet.
  */
 async function batchIdempotencyKey(
   campaignId: string,
@@ -662,7 +791,7 @@ async function deliverPending(
   const { data, error } = await admin
     .from('email_campaign_recipients')
     .select(
-      'id, email, contact_id, contact:email_contacts ( full_name, language, unsubscribe_token, subscribed, bounced_at )'
+      'id, email, contact_id, batch_key, contact:email_contacts ( full_name, language, unsubscribe_token, subscribed, bounced_at )'
     )
     .eq('campaign_id', campaign.id)
     .eq('status', 'pending')
@@ -673,11 +802,50 @@ async function deliverPending(
 
   const pending = (data ?? []) as unknown as PendingRecipient[];
 
-  for (let offset = 0; offset < pending.length; offset += BATCH_SIZE) {
+  // A row still pending but carrying a `batch_key` is one an earlier pass
+  // posted — or tried to — and could not write down. Those rows are grouped
+  // back into the batch they belong to rather than re-sliced out of this
+  // queue, because the queue is not the same queue: anybody who unsubscribed
+  // in between has been skipped here, and every boundary after them has
+  // moved. Rebuilding the batch from the column is what makes the retry a
+  // replay of a request Resend has already answered instead of a second
+  // delivery to everybody in it.
+  //
+  // Claimed batches go first. They are the oldest unfinished work, and
+  // settling them is what lets the rows leave `pending` — holding one while
+  // posting new batches would keep a stale claim alive for no reason.
+  const claimed = new Map<string, PendingRecipient[]>();
+  const unclaimed: PendingRecipient[] = [];
+
+  for (const recipient of pending) {
+    if (recipient.batch_key) {
+      const group = claimed.get(recipient.batch_key);
+      if (group) group.push(recipient);
+      else claimed.set(recipient.batch_key, [recipient]);
+    } else {
+      unclaimed.push(recipient);
+    }
+  }
+
+  const batches: { slice: PendingRecipient[]; claimedKey: string | null }[] = [];
+
+  for (const [key, slice] of claimed) batches.push({ slice, claimedKey: key });
+  for (let offset = 0; offset < unclaimed.length; offset += BATCH_SIZE) {
+    batches.push({ slice: unclaimed.slice(offset, offset + BATCH_SIZE), claimedKey: null });
+  }
+
+  for (const batch of batches) {
     if (Date.now() >= deadline) return;
 
-    const slice = pending.slice(offset, offset + BATCH_SIZE);
-    const stopped = await sendBatch(admin, campaign, slice, batchIndex, apiKey, deadline);
+    const stopped = await sendBatch(
+      admin,
+      campaign,
+      batch.slice,
+      batch.claimedKey,
+      batchIndex,
+      apiKey,
+      deadline
+    );
     batchIndex += 1;
 
     // Resend is refusing whole requests for a reason that is not about any one
@@ -688,29 +856,125 @@ async function deliverPending(
 }
 
 /**
+ * Writes a batch's idempotency key onto its rows, before the request goes out.
+ *
+ * This is the whole of the no-duplicate guarantee that lives in the database
+ * rather than in the code's memory. Without it the key is recomputed on every
+ * pass from whoever is sendable at that moment, and the one thing guaranteed
+ * to change between a failed pass and the next one is exactly that — somebody
+ * unsubscribing through the footer of the mailing in flight.
+ *
+ * Returns false rather than throwing, and the caller then posts nothing. An
+ * unclaimed batch posted anyway would be a hundred messages with no record of
+ * the key that carried them, which is the state this column exists to make
+ * impossible.
+ *
+ * `status = 'pending'` is part of the match so a claim can never be written
+ * over a row already recorded as sent, where the column is the audit trail of
+ * which request delivered it.
+ */
+async function claimBatch(
+  admin: SupabaseClient,
+  campaignId: string,
+  slice: PendingRecipient[],
+  key: string
+): Promise<boolean> {
+  const ids = slice.map((recipient) => recipient.id);
+
+  const { data, error } = await admin
+    .from('email_campaign_recipients')
+    .update({ batch_key: key })
+    .eq('campaign_id', campaignId)
+    .eq('status', 'pending')
+    .in('id', ids)
+    .select('id');
+
+  if (error) {
+    console.error('[PAWTX] Could not claim a batch for campaign %s', campaignId, error);
+    return false;
+  }
+
+  // Fewer rows than were asked for means somebody else is working through this
+  // campaign at the same time — two tabs resuming it, most likely. Posting
+  // then would be posting a batch half of which belongs to another pass.
+  if ((data?.length ?? 0) !== ids.length) {
+    console.error(
+      '[PAWTX] Claimed %s of %s rows for a batch of campaign %s; not posting it',
+      data?.length ?? 0,
+      ids.length,
+      campaignId
+    );
+    return false;
+  }
+
+  return true;
+}
+
+/**
+ * Takes the claim back off a batch nothing was accepted from.
+ *
+ * Only called where that is known: a flat rejection (Resend read the request
+ * and refused it) and a 429 (the rate limiter answered before Resend looked at
+ * it). A 5xx or a request that was never answered keeps its claim, because
+ * either of those can sit on top of a batch Resend did take — and a claim held
+ * for nothing costs one wasted replay, while a claim released too early costs
+ * a hundred people a second copy of the letter.
+ */
+async function releaseClaim(
+  admin: SupabaseClient,
+  campaignId: string,
+  slice: PendingRecipient[]
+): Promise<void> {
+  const { error } = await admin
+    .from('email_campaign_recipients')
+    .update({ batch_key: null })
+    .eq('campaign_id', campaignId)
+    .eq('status', 'pending')
+    .in(
+      'id',
+      slice.map((recipient) => recipient.id)
+    );
+
+  if (error) {
+    console.error('[PAWTX] Could not release a batch claim on campaign %s', campaignId, error);
+  }
+}
+
+/**
  * One request to /emails/batch, and the bookkeeping for what came back.
  * Returns true when the campaign should stop for now, leaving this batch
  * pending.
  *
- * The `Idempotency-Key` comes from `batchIdempotencyKey` and is never random,
- * because the case it protects against is precisely a retry: a call killed
- * between Resend accepting a batch and this function recording it would
- * otherwise send those hundred messages twice. Being derived from the
- * recipients rather than from a counter, it reproduces itself on the next call
- * for the same set and cannot collide with a different one.
+ * The `Idempotency-Key` is never random, because the case it protects against
+ * is precisely a retry: a call killed between Resend accepting a batch and
+ * this function recording it would otherwise send those hundred messages
+ * twice. For a batch nobody has claimed yet the key is derived from its own
+ * recipients; for one a previous pass claimed it is read back off the rows,
+ * and `claimedKey` is how this function is told which of the two this is.
  *
- * Which leaves one window, and this function now closes it rather than
- * accepting it: Resend takes a batch and the status update fails anyway. The
- * campaign stops there, with those rows still pending, so the next call
- * re-sends that exact set — a replay, under the same key — and tries the write
- * again. Carrying on instead would send the next hundred against a record
- * already known to be wrong, and would be the one way this code could both
- * mail somebody twice and tell the admin it had not.
+ * Those two cases differ in one more way, and it is the point of the whole
+ * mechanism. An unclaimed batch is filtered first: anybody deleted from the
+ * list or unsubscribed since the queue was written is taken out, because the
+ * footer of a long mailing is exactly where an opt-out arrives mid-send and
+ * honouring it promptly is what that footer promises. A claimed batch is NOT
+ * filtered — it is posted as the set that was already posted, opt-outs
+ * included — because an idempotent retry is only a replay while the request is
+ * identical. Resend answers the same key carrying a different body with 409,
+ * not a replay, and the fallback from a 409 is a hundred separate messages
+ * under keys Resend has never seen: a hundred second copies.
+ *
+ * So the trade is explicit. When the original request was accepted — which is
+ * the only reason a claim outlives a pass — the replay delivers nothing at
+ * all, and the opt-out costs nobody anything. When it never reached Resend,
+ * one person who unsubscribed in the last few seconds receives one message
+ * they had asked not to. That is a far smaller wrong than the alternative,
+ * and CAN-SPAM's ten business days are not in danger from it.
  */
 async function sendBatch(
   admin: SupabaseClient,
   campaign: CampaignRow,
   slice: PendingRecipient[],
+  claimedKey: string | null,
   batchIndex: number,
   apiKey: string,
   deadline: number
@@ -730,6 +994,16 @@ async function sendBatch(
     // campaign was queued — so either the person asked or an admin did, and
     // the one thing not to do is send them a bulk message whose unsubscribe
     // link cannot work.
+    //
+    // It is also the one case a claimed batch cannot replay: the name, the
+    // language and the unsubscribe token that went into that message are gone
+    // with the contact row, so the request can no longer be rebuilt as it was
+    // sent whatever is done here. The batch goes out without them under the
+    // claimed key, Resend answers 409 if it already has it, and the fallback
+    // sends one at a time — which can mean a second copy for the others. It
+    // needs a contact to be *deleted*, not unsubscribed, in the seconds
+    // between a failed recording and the retry; docs/mailing-list.md says what
+    // would close it for good.
     if (!recipient.contact) {
       orphaned.push(recipient);
       continue;
@@ -739,8 +1013,10 @@ async function sendBatch(
     // audience filter ran once at that moment and cannot know about this; a
     // long campaign carries its own unsubscribe link, so the people most
     // likely to be caught here are the ones acting on this very mailing.
-    // Honouring that promptly is the whole promise the footer makes.
-    if (!recipient.contact.subscribed || recipient.contact.bounced_at) {
+    // Honouring that promptly is the whole promise the footer makes — except
+    // inside a claimed batch, where dropping them would turn a replay into a
+    // hundred fresh deliveries. See the note above this function.
+    if (!claimedKey && (!recipient.contact.subscribed || recipient.contact.bounced_at)) {
       withdrawn.push(recipient);
       continue;
     }
@@ -751,17 +1027,18 @@ async function sendBatch(
   /**
    * Takes the people this batch will not write to out of the queue.
    *
-   * Deliberately NOT called before the send. `deliverPending` reads only rows
-   * still `pending` and slices that list, so anything that leaves the queue
-   * moves every slice boundary after it — and the idempotency key is a hash of
-   * the slice's own recipients. Marking these rows first meant that a pass
+   * Deliberately NOT called before the send, and the rule it keeps is that a
+   * slice leaves `pending` all at once or not at all. `deliverPending` slices
+   * the unclaimed rows by position, so anything that leaves the queue early
+   * moves every boundary after it: marking these rows first meant that a pass
    * which sent a batch and then failed to record it left behind a *different*
-   * queue, so the retry hashed a different set, Resend saw a key it had never
-   * seen, and a hundred people who already had the letter received it again.
-   * That is precisely the duplicate the content-derived key exists to prevent.
+   * queue, the retry sliced a different set, and a hundred people who already
+   * had the letter received it again.
    *
-   * Running it after the batch is recorded keeps the rule simple: a slice
-   * leaves `pending` all at once or not at all.
+   * `batch_key` is now what carries that guarantee across a pass — a claimed
+   * batch is rebuilt from the column rather than from a position — but the
+   * ordering here still matters for the batches behind this one, which are
+   * still sliced by position and have not been claimed yet.
    */
   const retireUnsendable = async (): Promise<void> => {
     if (orphaned.length > 0) {
@@ -799,6 +1076,7 @@ async function sendBatch(
   }
 
   const items = sendable.map((recipient) => buildMessage(campaign, recipient));
+
   // Keyed on exactly what is being posted, and that matters more than it
   // sounds. An idempotency key is a claim about a request; Resend answers the
   // same key carrying a *different* body with 409 invalid_idempotent_request,
@@ -808,10 +1086,23 @@ async function sendBatch(
   // only `sendable` set that trap: the two sets differ the moment anybody in
   // the slice unsubscribes or is deleted.
   //
-  // What makes the key reproducible is therefore not the key but the queue:
-  // `retireUnsendable` runs only after a batch is recorded, so a pass that
-  // stops leaves `sendable` exactly as the next pass will compute it.
-  const key = await batchIdempotencyKey(campaign.id, sendable);
+  // And a key recomputed on each pass is not reproducible either, however it
+  // is derived, because the set it is derived from legitimately shrinks: the
+  // footer of this mailing is where an opt-out arrives. So an unclaimed batch
+  // writes its key onto its own rows before posting anything, and a claimed
+  // one is posted under the key it already carries.
+  const key = claimedKey ?? (await batchIdempotencyKey(campaign.id, sendable));
+
+  if (!claimedKey && !(await claimBatch(admin, campaign.id, sendable, key))) {
+    await noteCampaignError(
+      admin,
+      campaign.id,
+      `A batch of ${sendable.length} could not be marked with its idempotency key, so it was ` +
+        'not sent. Those recipients are still queued and the next attempt will try again — ' +
+        'nothing went out twice, and nothing went out at all.'
+    );
+    return true;
+  }
 
   let attempt = 0;
   while (true) {
@@ -850,6 +1141,12 @@ async function sendBatch(
         campaign.id,
         response.status
       );
+      // Resend read this request and refused it, so nothing in it was
+      // accepted and the claim is protecting nothing. Released before the
+      // individual sends, so that whatever they leave behind is re-sliced
+      // afresh on the next pass instead of being posted again under a key
+      // this batch has already been refused for.
+      await releaseClaim(admin, campaign.id, sendable);
       // Resend does not document what happens to the other ninety-nine
       // messages when one item is invalid, so the whole request has to be
       // assumed lost. Sending the batch individually is what finds the one bad
@@ -862,6 +1159,14 @@ async function sendBatch(
     }
 
     if (attempt >= TRANSIENT_RETRIES || Date.now() >= deadline) {
+      // 429 is the rate limiter answering before Resend looked at the
+      // messages, so this batch was certainly not accepted and its claim can
+      // go — which lets the next pass re-slice it and, this time, leave out
+      // anybody who has unsubscribed in the meantime. A 5xx or an unanswered
+      // request keeps its claim: either can sit on top of a batch Resend did
+      // take, and the cost of guessing wrong there is a hundred duplicates.
+      if (response.status === 429) await releaseClaim(admin, campaign.id, sendable);
+
       await noteCampaignError(
         admin,
         campaign.id,
@@ -1155,8 +1460,10 @@ async function postToResend(
       headers: {
         Authorization: `Bearer ${apiKey}`,
         'Content-Type': 'application/json',
-        // Documented as valid for 24 hours and capped at 256 characters; both
-        // of the keys built above are two uuids and a colon, well inside that.
+        // Documented as valid for 24 hours and capped at 256 characters. A
+        // batch's key is a campaign uuid and half a SHA-256 (about 70
+        // characters); an individual message's is two uuids and a colon. Both
+        // are well inside it, and the slice is a belt rather than a braces.
         'Idempotency-Key': idempotencyKey.slice(0, 256)
       },
       body: JSON.stringify(payload)

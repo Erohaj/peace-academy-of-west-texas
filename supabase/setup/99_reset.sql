@@ -34,6 +34,8 @@ drop table if exists
   -- profiles, поэтому порядок именно такой.
   public.email_campaign_recipients,
   public.email_campaigns,
+  public.email_list_members,
+  public.email_lists,
   public.email_contacts,
   public.document_signatures,
   public.volunteer_certificates,

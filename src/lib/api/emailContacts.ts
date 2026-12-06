@@ -30,7 +30,7 @@ export type EmailCampaignRow = Tables<'email_campaigns'>;
  * response, and holding one is enough to unsubscribe that address. No screen
  * wants it, so it is never fetched.
  */
-const CONTACT_COLUMNS =
+export const CONTACT_COLUMNS =
   'id, email, full_name, language, sources, subscribed, unsubscribed_at, bounced_at, note, first_seen_at, last_seen_at';
 
 /** How many addresses one list request brings back unless the caller says otherwise. */
@@ -48,7 +48,7 @@ const DEFAULT_CONTACT_LIMIT = 500;
  * message about a shift is the mistake this list exists to prevent.
  */
 const AUDIENCE_SOURCES: Record<
-  Exclude<BroadcastAudience, 'all' | 'single'>,
+  Exclude<BroadcastAudience, 'all' | 'single' | 'list'>,
   EmailContactSource[]
 > = {
   rsvp: ['rsvp', 'ticket'],
@@ -58,7 +58,7 @@ const AUDIENCE_SOURCES: Record<
 };
 
 /** The part of a contact row `CONTACT_COLUMNS` brings back. */
-type ContactListRow = Omit<EmailContactRow, 'unsubscribe_token' | 'created_at' | 'updated_at'>;
+export type ContactListRow = Omit<EmailContactRow, 'unsubscribe_token' | 'created_at' | 'updated_at'>;
 
 export function mapEmailContactRow(row: ContactListRow): EmailContact {
   return {
@@ -90,7 +90,9 @@ export function mapEmailCampaignRow(row: EmailCampaignRow): EmailCampaign {
     isTest: row.is_test,
     createdAt: row.created_at,
     finishedAt: row.finished_at,
-    lastError: row.last_error
+    lastError: row.last_error,
+    audienceListId: row.audience_list_id,
+    audienceListName: row.audience_list_name
   };
 }
 
@@ -160,16 +162,43 @@ export async function fetchEmailContacts(
 /**
  * How many addresses an audience currently reaches.
  *
- * `head: true` asks PostgREST for the count and no rows. The compose screen
- * re-runs this every time the audience changes, and pulling two thousand
- * addresses into the browser to call `.length` on them would be both a waste
- * and a needless second copy of the list.
+ * `head: true` asks PostgREST for the count and no rows, which is the whole
+ * point: pulling two thousand addresses into the browser to call `.length` on
+ * them would be both a waste and a needless second copy of the list.
+ *
+ * Called once per built-in audience when the composer opens — not on every
+ * change of the dropdown, which would re-count five audiences to answer a
+ * question about one — and again for a chosen list each time a different list
+ * is picked, because which list that is cannot be known in advance.
  *
  * Audience 'single' is one address an admin typed in, so there is nothing to
  * count — it answers 1 without going to the server.
  */
-export async function fetchAudienceCount(audience: BroadcastAudience): Promise<number> {
+export async function fetchAudienceCount(
+  audience: BroadcastAudience,
+  listId?: string | null
+): Promise<number> {
   if (audience === 'single') return 1;
+
+  // A list is the one audience not expressed as a `sources` filter, so it is
+  // counted from the other end: the membership rows, inner-joined to the
+  // contact so the same two conditions every other audience applies — still
+  // subscribed, not bouncing — are applied here too. Membership is never a way
+  // round an unsubscribe, and this count is where an admin sees that: a list
+  // of twenty with three opt-outs in it reads as seventeen.
+  if (audience === 'list') {
+    if (!listId) return 0;
+
+    const { count, error } = await requireSupabase()
+      .from('email_list_members')
+      .select('contact:email_contacts!inner ( id )', { count: 'exact', head: true })
+      .eq('list_id', listId)
+      .eq('contact.subscribed', true)
+      .is('contact.bounced_at', null);
+
+    if (error) throw error;
+    return count ?? 0;
+  }
 
   let query = requireSupabase()
     .from('email_contacts')
@@ -359,6 +388,7 @@ export async function sendBroadcast(
     body: string;
     audience: BroadcastAudience;
     audienceEmail?: string;
+    audienceListId?: string | null;
   },
   onProgress?: (progress: BroadcastProgress) => void
 ): Promise<BroadcastProgress> {
@@ -379,7 +409,11 @@ export async function sendBroadcast(
           // Only meaningful for audience 'single'. Left out rather than sent
           // as an empty string, so the function's own validation is the one
           // that decides a blank address is a blank address.
-          audienceEmail: input.audienceEmail?.trim() || undefined
+          audienceEmail: input.audienceEmail?.trim() || undefined,
+          // Same for audience 'list'. The function resolves the list itself —
+          // it reads the membership rows and the contacts behind them — so
+          // what travels here is an id and never a set of addresses.
+          audienceListId: input.audienceListId || undefined
         };
 
     const { data, error } = await supabase.functions.invoke<BroadcastResponse>('send-broadcast', {
