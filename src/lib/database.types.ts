@@ -1084,7 +1084,14 @@ export interface Database {
         Args: {
           p_email: string;
           p_full_name?: string | null;
-          p_language?: 'en' | 'es';
+          // Nullable, and the import depends on it being so. The function
+          // coalesces anything it does not recognise to null, and on conflict
+          // writes `language = coalesce(<that>, existing)` — so null means
+          // "this source did not say" and leaves a Spanish speaker Spanish.
+          // Sending 'en' because the caller had nothing better would reset
+          // every one of them, which is exactly what a pasted column of
+          // addresses has nothing to say about.
+          p_language?: 'en' | 'es' | null;
         };
         Returns: string;
       };

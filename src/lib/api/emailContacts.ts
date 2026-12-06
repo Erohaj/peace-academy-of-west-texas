@@ -231,13 +231,18 @@ export async function fetchAudienceCount(
 export async function addEmailContact(
   email: string,
   fullName?: string,
-  language: 'en' | 'es' = 'en'
+  language: 'en' | 'es' | null = null
 ): Promise<void> {
   const { error } = await requireSupabase().rpc('admin_add_email_contact', {
     p_email: email.trim(),
     // An empty box is "no name given", not a name that happens to be empty —
     // null is what tells the function to keep whatever name the list has.
     p_full_name: fullName?.trim() || null,
+    // Same for the language, and it defaults to null rather than to English
+    // for the same reason: `language = coalesce(<this>, existing)` on conflict,
+    // so a dropdown nobody touched must not be able to turn a Spanish
+    // speaker's next letter into an English one. A new contact still lands as
+    // 'en' — the insert coalesces it there.
     p_language: language
   });
 

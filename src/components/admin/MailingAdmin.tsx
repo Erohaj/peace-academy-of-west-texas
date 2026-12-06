@@ -252,7 +252,10 @@ export const MailingAdmin: React.FC = () => {
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [newEmail, setNewEmail] = useState('');
   const [newName, setNewName] = useState('');
-  const [newLanguage, setNewLanguage] = useState<'en' | 'es'>('en');
+  // '' is "not stated", and it is the default on purpose: an address somebody
+  // was handed on paper says nothing about which language they read, and the
+  // merge treats a stated language as a correction to the one on file.
+  const [newLanguage, setNewLanguage] = useState<'' | 'en' | 'es'>('');
   const [isSavingNew, setIsSavingNew] = useState(false);
 
   const [subject, setSubject] = useState('');
@@ -484,7 +487,7 @@ export const MailingAdmin: React.FC = () => {
     setIsSavingNew(true);
     setError(null);
     try {
-      await addEmailContact(email, newName.trim() || undefined, newLanguage);
+      await addEmailContact(email, newName.trim() || undefined, newLanguage || null);
       setNewEmail('');
       setNewName('');
       setIsAddOpen(false);
@@ -1053,9 +1056,10 @@ export const MailingAdmin: React.FC = () => {
                   <select
                     id="mailing-new-language"
                     value={newLanguage}
-                    onChange={(e) => setNewLanguage(e.target.value as 'en' | 'es')}
+                    onChange={(e) => setNewLanguage(e.target.value as '' | 'en' | 'es')}
                     className="pawtx-field"
                   >
+                    <option value="">Not stated</option>
                     <option value="en">English</option>
                     <option value="es">Spanish</option>
                   </select>
@@ -1069,8 +1073,10 @@ export const MailingAdmin: React.FC = () => {
                   address back in might be expecting it to do. */}
               <p className="text-xs text-charcoal leading-relaxed">
                 For an address somebody gave you on paper or in person. If it is already on the
-                list this only fills in the name; somebody who unsubscribed stays unsubscribed,
-                and putting them back is a separate, deliberate action on their row.
+                list this only fills in what you state here — leave the language as{' '}
+                <strong>Not stated</strong> and theirs is left alone; somebody who unsubscribed
+                stays unsubscribed, and putting them back is a separate, deliberate action on
+                their row. A new address with no language stated is written to in English.
               </p>
 
               <button type="submit" disabled={isSavingNew} className="pawtx-cta">

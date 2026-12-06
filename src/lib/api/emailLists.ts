@@ -393,11 +393,13 @@ export async function runImport(
       const { data, error } = await supabase.rpc('admin_add_email_contact', {
         p_email: candidate.email,
         p_full_name: candidate.fullName,
-        // The parser leaves this null when the paste did not say, and null is
-        // what tells the function to keep the language the contact already
-        // has. Defaulting to English here would reset every Spanish speaker in
-        // the file.
-        p_language: candidate.language ?? 'en'
+        // Null when the paste did not say, and deliberately not 'en'. The
+        // function writes `language = coalesce(<this>, existing)` on conflict,
+        // so null keeps whatever language the contact already had — while
+        // 'en' would reset every Spanish speaker in the file to English on the
+        // strength of a column that said nothing about language at all. A new
+        // contact still lands as 'en', because the insert coalesces it there.
+        p_language: candidate.language
       });
 
       if (error) {
