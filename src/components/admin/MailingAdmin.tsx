@@ -109,7 +109,16 @@ const AUDIENCES: { value: BroadcastAudience; label: string; hint: string }[] = [
     label: 'Event attendees',
     hint: 'Anyone who has booked a place at an event, free or paid.'
   },
-  { value: 'donors', label: 'Donors', hint: 'Anyone who has given through the site.' },
+  {
+    value: 'donors',
+    label: 'Donors',
+    // Not "anyone who has given". The address is captured when the donation
+    // row appears, and a row appears when somebody reaches Stripe — including
+    // the ones who closed the tab without paying. Their address is still
+    // theirs to have given, so they stay on the list; calling them donors in
+    // a label the admin picks an audience from is the part that was wrong.
+    hint: 'Anyone who started a donation here, including payments never completed.'
+  },
   {
     value: 'volunteers',
     label: 'Volunteers',
@@ -517,8 +526,14 @@ export const MailingAdmin: React.FC = () => {
 
     // Declared out here because the `catch` reads it. Set from the progress
     // callback, which `sendBroadcast` only reaches after a pass has come back
-    // carrying a campaign id, so it is the honest test of whether a campaign
-    // row exists — and whether the warning below applies at all.
+    // carrying a campaign id.
+    //
+    // It is NOT the whole test of whether a campaign exists, and treating it
+    // as one was a bug: a pass that creates the campaign, mails part of it and
+    // then fails to read its counters back answers 503, no progress callback
+    // ever fires, and the admin was told nothing had happened. The error now
+    // carries the campaign id for exactly that case, and either source of an
+    // id means the warning applies.
     let started = false;
 
     try {
@@ -550,8 +565,12 @@ export const MailingAdmin: React.FC = () => {
           ? broadcastError.message
           : 'The send could not be completed.';
 
+      const campaignExists =
+        started ||
+        Boolean((broadcastError as { campaignId?: string | null } | null)?.campaignId);
+
       setSendError(
-        started
+        campaignExists
           ? `${reason} Because the send had already begun, pressing Send again starts a *new* ` +
             'campaign, which would write a second time to everyone who has already received this one.'
           : reason

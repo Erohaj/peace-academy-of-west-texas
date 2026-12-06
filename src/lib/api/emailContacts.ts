@@ -320,8 +320,17 @@ async function describeFunctionError(error: unknown): Promise<unknown> {
   if (!(error instanceof FunctionsHttpError)) return error;
 
   try {
-    const body = (await (error.context as Response).json()) as { error?: string };
-    if (body?.error) return new Error(body.error);
+    const body = (await (error.context as Response).json()) as {
+      error?: string;
+      campaignId?: string;
+    };
+    if (body?.error) {
+      // The campaign id travels with the message when the function sends one.
+      // A refusal that wrote nothing has no id; a failure part-way through a
+      // real campaign does, and the difference decides whether the panel may
+      // tell somebody it is safe to press Send again.
+      return Object.assign(new Error(body.error), { campaignId: body.campaignId ?? null });
+    }
   } catch {
     // No body, not JSON, or already consumed. The original error still carries
     // the status code, which beats replacing it with a parse failure.
@@ -357,6 +366,8 @@ export async function sendBroadcast(
 
   let campaignId: string | null = null;
   let progress: BroadcastProgress = { total: 0, sent: 0, failed: 0 };
+  let errorsInARow = 0;
+  let lastError: unknown = null;
 
   for (let pass = 0; pass < MAX_BROADCAST_PASSES; pass += 1) {
     const payload = campaignId
@@ -375,7 +386,30 @@ export async function sendBroadcast(
       body: payload
     });
 
-    if (error) throw await describeFunctionError(error);
+    if (error) {
+      const described = await describeFunctionError(error);
+      const carried = (described as { campaignId?: string | null })?.campaignId;
+      if (carried && !campaignId) campaignId = carried;
+
+      // A campaign that exists is resumed, never restarted. Two consecutive
+      // failed passes is where that stops being worth trying — but even then
+      // the id goes out with the error, because the panel's warning about
+      // pressing Send again turns on whether one exists.
+      if (campaignId && errorsInARow < 2) {
+        errorsInARow += 1;
+        lastError = described;
+        continue;
+      }
+
+      throw campaignId
+        ? Object.assign(
+            described instanceof Error ? described : new Error(String(described)),
+            { campaignId }
+          )
+        : described;
+    }
+
+    errorsInARow = 0;
 
     if (!data?.campaignId) {
       throw new Error('The broadcast function returned no campaign to follow.');
@@ -401,9 +435,13 @@ export async function sendBroadcast(
     return progress;
   }
 
-  throw new Error(
-    `The broadcast stopped after ${progress.sent} of ${progress.total} messages. ` +
-      `Campaign ${campaignId} is still marked as sending and can be resumed.`
+  throw Object.assign(
+    new Error(
+      `The broadcast stopped after ${progress.sent} of ${progress.total} messages. ` +
+        `Campaign ${campaignId} is still marked as sending and can be resumed.` +
+        (lastError instanceof Error ? ` Last error: ${lastError.message}` : '')
+    ),
+    { campaignId }
   );
 }
 

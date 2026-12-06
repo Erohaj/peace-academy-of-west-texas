@@ -303,7 +303,20 @@ Deno.serve(async (req) => {
     // would be known to be true. The recipient rows themselves are correct and
     // the campaign is still `sending`, which is all the next call needs.
     console.error('[PAWTX] Broadcast counts could not be read back', countError);
-    return errorResponse('The broadcast is still running; please try again', 503);
+
+    // The campaign id rides along, and it has to. Without it this reply is
+    // indistinguishable from a refusal that wrote nothing, and the browser's
+    // only remaining move is to press Send again — which starts a SECOND
+    // campaign over an audience the first one may already have mailed. The
+    // counts are the only thing unknown here; the campaign is real, running
+    // and resumable, and saying so is cheaper than a duplicate mailing.
+    return jsonResponse(
+      {
+        error: 'The broadcast is still running; please try again',
+        campaignId: campaign.id
+      },
+      503
+    );
   }
 });
 
@@ -590,10 +603,24 @@ function sleep(ms: number): Promise<void> {
  * Keying on the content retires the question. The same recipients always
  * produce the same key, so re-sending a batch Resend already took is a replay
  * rather than a second delivery; a different set always produces a different
- * key, so nobody is recorded against a message that was not theirs. What makes
- * "the same set" reproducible is that `deliverPending` reads the pending rows
- * once, ordered by email, and slices that list — change either and this
- * guarantee goes with it.
+ * key, so nobody is recorded against a message that was not theirs.
+ *
+ * It is handed the set that is actually posted, never a superset: Resend
+ * answers a repeated key carrying a different body with 409, not a replay.
+ *
+ * Two things outside this function keep "the same set" reproducible, and both
+ * are easy to undo by accident. `deliverPending` reads the pending rows once,
+ * ordered by email, and slices that list. And nothing leaves `pending` until
+ * the batch it belongs to has been recorded — otherwise the next pass slices a
+ * shorter queue and every boundary after the departed row moves.
+ *
+ * One gap remains and is not closed here: an unsubscribe that arrives between
+ * a failed recording and the retry legitimately shrinks `sendable`, which
+ * changes the key. Closing it properly means freezing the batch in the
+ * database — writing the key onto the rows before the send, so the retry
+ * reconstructs the request rather than recomputing it — and that needs a
+ * column this schema does not have yet. It is written down in
+ * docs/mailing-list.md rather than left as a surprise.
  */
 async function batchIdempotencyKey(
   campaignId: string,
@@ -721,43 +748,70 @@ async function sendBatch(
     sendable.push(recipient);
   }
 
-  if (orphaned.length > 0) {
-    await markRecipients(
-      admin,
-      orphaned.map((recipient) => ({
-        id: recipient.id,
-        campaign_id: campaign.id,
-        email: recipient.email,
-        status: 'failed',
-        error: 'The contact was removed from the mailing list before this message went out'
-      }))
-    );
-  }
+  /**
+   * Takes the people this batch will not write to out of the queue.
+   *
+   * Deliberately NOT called before the send. `deliverPending` reads only rows
+   * still `pending` and slices that list, so anything that leaves the queue
+   * moves every slice boundary after it — and the idempotency key is a hash of
+   * the slice's own recipients. Marking these rows first meant that a pass
+   * which sent a batch and then failed to record it left behind a *different*
+   * queue, so the retry hashed a different set, Resend saw a key it had never
+   * seen, and a hundred people who already had the letter received it again.
+   * That is precisely the duplicate the content-derived key exists to prevent.
+   *
+   * Running it after the batch is recorded keeps the rule simple: a slice
+   * leaves `pending` all at once or not at all.
+   */
+  const retireUnsendable = async (): Promise<void> => {
+    if (orphaned.length > 0) {
+      await markRecipients(
+        admin,
+        orphaned.map((recipient) => ({
+          id: recipient.id,
+          campaign_id: campaign.id,
+          email: recipient.email,
+          status: 'failed',
+          error: 'The contact was removed from the mailing list before this message went out'
+        }))
+      );
+    }
 
-  if (withdrawn.length > 0) {
-    await markRecipients(
-      admin,
-      withdrawn.map((recipient) => ({
-        id: recipient.id,
-        campaign_id: campaign.id,
-        email: recipient.email,
-        status: 'failed',
-        error: 'Unsubscribed, or marked as bouncing, after this campaign was queued'
-      }))
-    );
-  }
+    if (withdrawn.length > 0) {
+      await markRecipients(
+        admin,
+        withdrawn.map((recipient) => ({
+          id: recipient.id,
+          campaign_id: campaign.id,
+          email: recipient.email,
+          status: 'failed',
+          error: 'Unsubscribed, or marked as bouncing, after this campaign was queued'
+        }))
+      );
+    }
+  };
 
-  if (sendable.length === 0) return false;
+  // Nothing to send from this slice, so there is no batch to record and these
+  // rows can leave the queue now.
+  if (sendable.length === 0) {
+    await retireUnsendable();
+    return false;
+  }
 
   const items = sendable.map((recipient) => buildMessage(campaign, recipient));
-  // Keyed on the whole slice, not on `sendable`. The slice is a fixed window
-  // over a list read in a fixed order, so it is the same on every pass;
-  // `sendable` is not, because a contact deleted or unsubscribed between two
-  // passes drops out of it. Keying on the smaller set would change the key for
-  // the ninety-nine people whose membership never changed, and a changed key
-  // is a second delivery — the exact failure this key exists to prevent,
-  // reintroduced by the one event most likely to happen during a long send.
-  const key = await batchIdempotencyKey(campaign.id, slice);
+  // Keyed on exactly what is being posted, and that matters more than it
+  // sounds. An idempotency key is a claim about a request; Resend answers the
+  // same key carrying a *different* body with 409 invalid_idempotent_request,
+  // which is not transient, so the code below would fall through to sending
+  // the batch one message at a time under fresh per-recipient keys — every one
+  // of them a real second delivery. Keying on the whole slice while posting
+  // only `sendable` set that trap: the two sets differ the moment anybody in
+  // the slice unsubscribes or is deleted.
+  //
+  // What makes the key reproducible is therefore not the key but the queue:
+  // `retireUnsendable` runs only after a batch is recorded, so a pass that
+  // stops leaves `sendable` exactly as the next pass will compute it.
+  const key = await batchIdempotencyKey(campaign.id, sendable);
 
   let attempt = 0;
   while (true) {
@@ -775,6 +829,9 @@ async function sendBatch(
         return true;
       }
 
+      // Recorded, so the slice is settled and the rows nobody is writing to
+      // can leave the queue with it.
+      await retireUnsendable();
       return false;
     }
 
@@ -797,7 +854,11 @@ async function sendBatch(
       // messages when one item is invalid, so the whole request has to be
       // assumed lost. Sending the batch individually is what finds the one bad
       // address instead of letting it hold up everybody behind it.
-      return await sendIndividually(admin, campaign, sendable, apiKey, deadline);
+      const stopped = await sendIndividually(admin, campaign, sendable, apiKey, deadline);
+      // Only once the slice is finished with. A run that stopped on the clock
+      // leaves the whole slice pending, including these.
+      if (!stopped) await retireUnsendable();
+      return stopped;
     }
 
     if (attempt >= TRANSIENT_RETRIES || Date.now() >= deadline) {
@@ -826,8 +887,9 @@ async function sendBatch(
  * documented and should not happen; if it does, those messages were still
  * accepted as part of a 2xx, so recording them as `failed` would be claiming
  * somebody did not get a letter Resend took. They are recorded as sent with no
- * provider id — the honest version: delivered, not traceable — and the
- * discrepancy is put where an admin will see it.
+ * provider id — the honest version: delivered, not traceable — and the reason
+ * is written onto those recipient rows themselves, not onto the campaign,
+ * which clears its `last_error` when a later pass succeeds.
  */
 async function recordBatchResult(
   admin: SupabaseClient,
@@ -853,13 +915,19 @@ async function recordBatchResult(
       sendable.length,
       campaign.id
     );
-    await noteCampaignError(
-      admin,
-      campaign.id,
-      `Resend accepted a batch of ${sendable.length} but returned ${ids.length} message ids; ` +
-        'those messages are recorded as sent without a provider id'
-    );
   }
+
+  // Deliberately NOT written to the campaign's `last_error`. That field is for
+  // work the campaign gave up on, and `settleCampaign` clears it when a later
+  // pass delivers what was queued — which would erase this, a permanent fact
+  // about particular messages, the moment the campaign finished successfully.
+  // It belongs on the rows it is about, where it survives and where an admin
+  // chasing one person's letter will actually look.
+  const untraceable =
+    ids.length === sendable.length
+      ? null
+      : `Resend accepted this message as part of a batch of ${sendable.length} but returned ` +
+        `${ids.length} message ids, so it has no provider id to trace. It was sent.`;
 
   const sentAt = new Date().toISOString();
   return await markRecipients(
@@ -870,6 +938,7 @@ async function recordBatchResult(
       email: recipient.email,
       status: 'sent',
       provider_id: ids[index] ?? null,
+      error: ids[index] ? null : untraceable,
       sent_at: sentAt
     }))
   );
