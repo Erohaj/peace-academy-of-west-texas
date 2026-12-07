@@ -467,11 +467,19 @@ Resend posts to, and the only writer of `email_contacts.bounced_at`. Subscribe
 it to `email.bounced` and `email.complained`; it acknowledges anything else and
 does nothing with it.
 
-Only a **Permanent** bounce sets `bounced_at`. Resend also reports `Transient`
-— a full mailbox, a message too large — and `Undetermined`, where it could not
-tell. Suppressing an address on either of those would cut somebody off for a
-bad afternoon, and nothing in the panel would ever put them back, so neither
-does. A spam complaint is handled as an unsubscribe rather than a bounce: the
+Only a **Permanent** bounce sets `bounced_at`. The other kinds say something
+about one message rather than about the address — a full mailbox, something too
+large — or say that Resend could not tell. Suppressing an address on either of
+those would cut somebody off for a bad afternoon, and nothing in the panel
+would ever put them back, so neither does.
+
+That test is an allowlist on purpose. Resend's own pages disagree about what
+the non-permanent type is called: the bounce-types page says `Transient`, the
+`email.bounced` reference says `Temporary`, and the subtype list carries values
+that appear in the sample payload and not in the list. An exclusion list would
+have to be right about names nobody has pinned down. This one only has to be
+right about `Permanent`, and anything unrecognised is ignored and logged, which
+is the direction that errs toward still writing to a living address. A spam complaint is handled as an unsubscribe rather than a bounce: the
 mailbox is alive and its owner has said no, which is a decision, not a fact
 about the mailbox — the same distinction the two columns have always carried.
 
@@ -481,6 +489,23 @@ replay a message from its dashboard, so a second copy of the same event must
 land on nothing rather than overwrite the date of the first. A database error
 answers 500 deliberately, to be retried; an unparseable body answers 400,
 because there is nothing a retry would fix.
+
+### Checking it works, without waiting for a real bounce
+
+Resend publishes simulator addresses: `bounced@resend.dev` answers with an
+SMTP `550 5.1.1 Unknown User`, and `complained@resend.dev` behaves as though
+the reader pressed "spam". They cost a message against the sending quota and
+cost nothing in reputation.
+
+Add one of them with **Add address** in the panel, put it in a list, and send
+to that list. Within a few seconds the row should come back carrying a bounce
+date, or — for the complaint address — reading Unsubscribed. If nothing
+changes, the webhook's message log in Resend (Webhooks → the endpoint) shows
+what was delivered and what the endpoint answered, and every message there has
+a **Replay** button, so the event can be sent again once the cause is fixed.
+Resend's documentation does not actually promise which `bounce.type` the
+simulator reports, so a first run proves the plumbing rather than the
+classification.
 
 The endpoint is deployed `--no-verify-jwt` — Resend has no Supabase session —
 and authenticates by Svix signature, which makes `RESEND_WEBHOOK_SECRET` the

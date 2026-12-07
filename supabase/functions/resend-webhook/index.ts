@@ -92,12 +92,20 @@ Deno.serve(async (req) => {
       case 'email.bounced': {
         const bounceType = event.data?.bounce?.type;
 
-        // Only a permanent bounce means the mailbox is gone. `Transient` is a
-        // full mailbox or a message too large -- a fact about one message,
-        // not about the address -- and `Undetermined` is Resend saying it
-        // could not tell. Suppressing an address on either would quietly cut
-        // off somebody whose inbox was briefly full, and nothing in the panel
-        // would ever put them back.
+        // Only a permanent bounce means the mailbox is gone. The other kinds
+        // are facts about one message rather than about the address -- a full
+        // mailbox, something too large -- or Resend declining to say.
+        // Suppressing an address on either would quietly cut off somebody
+        // whose inbox was briefly full, and nothing in the panel would ever
+        // put them back.
+        //
+        // Allowlisting `Permanent` rather than excluding the others is
+        // deliberate, and Resend's own documentation is the reason: one page
+        // names the non-permanent type `Transient`, another `Temporary`, and
+        // the subtype list is explicitly incomplete. An exclusion list would
+        // have to be right about names nobody has pinned down; this only has
+        // to be right about one, and anything unrecognised is ignored, which
+        // is the safe direction.
         if (bounceType !== 'Permanent') {
           console.log(
             `[PAWTX] resend-webhook: ignoring a ${bounceType ?? 'typeless'} bounce` +
