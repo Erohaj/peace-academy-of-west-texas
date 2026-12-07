@@ -20,7 +20,7 @@
     "db:push": "supabase db push",
     "db:types": "supabase gen types typescript --linked > src/lib/database.types.ts",
     "functions:serve": "supabase functions serve",
-    "functions:deploy": "supabase functions deploy create-checkout-session create-ticket-session donation-status ticket-status send-contact-message send-rsvp-confirmation send-broadcast && supabase functions deploy stripe-webhook email-unsubscribe --no-verify-jwt"
+    "functions:deploy": "supabase functions deploy create-checkout-session create-ticket-session donation-status ticket-status send-contact-message send-rsvp-confirmation send-broadcast && supabase functions deploy stripe-webhook email-unsubscribe resend-webhook --no-verify-jwt"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.110.8",

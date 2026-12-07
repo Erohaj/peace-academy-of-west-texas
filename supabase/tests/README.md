@@ -1,14 +1,30 @@
-# Tests for prepaid event tickets
+# Hand-run tests
 
-Three scripts, run by hand against the local stack. They exist because this is
-the only part of the site that moves money attached to a specific seat on a
-specific date, and `npm run lint` cannot tell you whether a seat comes back
-when a payment fails.
+Four scripts. None of them is wired into CI and there is no test framework
+here — see the note in `CLAUDE.md`.
 
-They are not wired into CI and there is no test framework here — see the note
-in `CLAUDE.md`. Run them after changing anything in
-`supabase/migrations/*_event_tickets.sql`, `create-ticket-session`,
-`ticket-status` or the ticket branches of `stripe-webhook`.
+**One needs nothing but `node`:**
+
+```bash
+node supabase/tests/resend_webhook_signature.mjs
+```
+
+It checks the Svix signature verifier behind `resend-webhook` against the two
+vectors Svix publishes, and against tampering with each part of what was
+signed. That endpoint is the only one in this project an unauthenticated
+stranger can POST to and have it write to `email_contacts`, and the signature
+check is the whole of its security: a forgery saying everybody bounced would
+take the entire audience out of every future send, silently, with nothing in
+the panel to say why. Run it after touching
+`supabase/functions/_shared/svixSignature.ts`.
+
+**The other three need the local stack**, and cover prepaid event tickets.
+They exist because that is the only part of the site that moves money attached
+to a specific seat on a specific date, and `npm run lint` cannot tell you
+whether a seat comes back when a payment fails. Run them after changing
+anything in `supabase/migrations/*_event_tickets.sql`,
+`create-ticket-session`, `ticket-status` or the ticket branches of
+`stripe-webhook`.
 
 ## First: the local stack needs grants the hosted project already has
 

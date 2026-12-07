@@ -188,9 +188,12 @@ it right the first time — the URL is baked into mail that has already been
 delivered, and a link that 404s is a broken opt-out.
 
 `npm run functions:deploy` deploys every function in `supabase/functions/`.
-Two of them get `--no-verify-jwt`: `stripe-webhook`, because Stripe signs with
-its own scheme and sends no Supabase token, and `email-unsubscribe`, because
-the person clicking a link in an email has no session. Check `supabase
+Three of them get `--no-verify-jwt`, all for the same reason — the caller has
+no Supabase session: `stripe-webhook`, because Stripe signs with its own
+scheme; `email-unsubscribe`, because the person clicking a link in an email is
+not logged in; and `resend-webhook`, because Resend is a server somewhere else.
+Each authenticates by signature instead, so all three need their signing
+secret set or they refuse everything. Check `supabase
 functions list` for the dates afterwards — secrets are read at runtime, so a
 stale build behaves like a current one until it meets something new.
 
@@ -248,6 +251,13 @@ It needs no configuration beyond step 4: the same `RESEND_API_KEY`,
 `*_email_lists.sql` migrations and the two new Edge Functions
 (`send-broadcast`, and `email-unsubscribe` with `--no-verify-jwt`). The
 optional `UNSUBSCRIBE_URL_BASE` is described above.
+
+Bounces need one more step, and it is worth doing before the first big send:
+deploy `resend-webhook` (also `--no-verify-jwt`), add the endpoint in Resend
+under Webhooks subscribed to `email.bounced` and `email.complained`, and set
+the `RESEND_WEBHOOK_SECRET` it gives you. Until that exists, a dead address is
+mailed again every time, which is the quickest way to lose the sending
+reputation that the receipts and RSVP confirmations depend on too.
 
 **Do those before publishing the frontend.** `VITE_EMAIL_ENABLED` is already
 `'true'` in `deploy.yml`, so the Mailing List section and its Send button

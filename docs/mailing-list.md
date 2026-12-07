@@ -460,14 +460,44 @@ it keep their copy of the name. Taking one person out of a list is likewise not
 an unsubscribe, and the panel says that on the screen where the two are easiest
 to confuse.
 
+## Bounces and complaints
+
+**Bounces are fed back, since 2026-12-07.** `resend-webhook` is the endpoint
+Resend posts to, and the only writer of `email_contacts.bounced_at`. Subscribe
+it to `email.bounced` and `email.complained`; it acknowledges anything else and
+does nothing with it.
+
+Only a **Permanent** bounce sets `bounced_at`. Resend also reports `Transient`
+— a full mailbox, a message too large — and `Undetermined`, where it could not
+tell. Suppressing an address on either of those would cut somebody off for a
+bad afternoon, and nothing in the panel would ever put them back, so neither
+does. A spam complaint is handled as an unsubscribe rather than a bounce: the
+mailbox is alive and its owner has said no, which is a decision, not a fact
+about the mailbox — the same distinction the two columns have always carried.
+
+Both writes are set-once, filtered on `bounced_at is null` and on `subscribed`.
+Resend retries a failed delivery with backoff out to ten hours and lets anybody
+replay a message from its dashboard, so a second copy of the same event must
+land on nothing rather than overwrite the date of the first. A database error
+answers 500 deliberately, to be retried; an unparseable body answers 400,
+because there is nothing a retry would fix.
+
+The endpoint is deployed `--no-verify-jwt` — Resend has no Supabase session —
+and authenticates by Svix signature, which makes `RESEND_WEBHOOK_SECRET` the
+whole of its security. Unset, it refuses everything, which is the right
+default: this is the only endpoint in the project an unauthenticated stranger
+can POST to and have it write to the mailing list, and one accepted forgery
+saying everybody bounced would empty every future audience at once. The
+verifier is `_shared/svixSignature.ts`, forty lines rather than a dependency so
+that it can be read, and `supabase/tests/resend_webhook_signature.mjs` checks
+it against the vectors Svix publishes.
+
 ## Known limits, as built
 
-**Bounces are not fed back.** `bounced_at` exists on `email_contacts` and the
-audience filters all exclude a row that has it set, but nothing writes it:
-there is no Resend webhook in this change. A hard bounce is something a human
-notices in Resend's dashboard and records by hand. Mailing a dead address
-repeatedly is one of the fastest ways to lose a sending reputation, so this is
-the first thing worth automating later.
+**A bounced address is never un-bounced.** Nothing clears `bounced_at` if the
+mailbox comes back, and the panel offers no button for it: putting somebody
+back is an admin acting on a request, the same as un-unsubscribing, and for
+now it is a column update in the dashboard.
 
 **Resend's limits set the shape of the function.** One hundred messages per
 batch request, ten requests per second per team. `send-broadcast` paces itself
