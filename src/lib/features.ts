@@ -76,5 +76,27 @@ export const ticketsEnabled = import.meta.env.VITE_TICKETS_ENABLED === 'true';
  */
 export const rsvpDonationEnabled: boolean = false;
 
+/**
+ * Whether the sign-in card offers "Continue with Google".
+ *
+ * Off until the Google provider is actually enabled in Supabase ->
+ * Authentication -> Providers, which needs OAuth credentials created in Google
+ * Cloud on the organisation's own account. While it is off the button is a
+ * trapdoor, and -- unlike the other flags here -- the code cannot soften the
+ * landing: `signInWithOAuth` builds the authorize URL in the browser and
+ * navigates straight to it, so the project answers
+ *
+ *   {"code":400,"error_code":"validation_failed",
+ *    "msg":"Unsupported provider: provider is not enabled"}
+ *
+ * as raw JSON on supabase.co, off the site, with nothing but the back button
+ * to return by. The error branch in `loginWithGoogle` cannot report it: by the
+ * time the 400 happens, the page it would have reported into is gone.
+ *
+ * Flip by setting VITE_GOOGLE_AUTH_ENABLED=true in .env.local and in the
+ * GitHub Actions build environment -- and only once the provider answers.
+ */
+export const googleAuthEnabled = import.meta.env.VITE_GOOGLE_AUTH_ENABLED === 'true';
+
 /** Address shown when a visitor wants to give or book but payment is off. */
 export { ORG_EMAIL as CONTACT_EMAIL } from '../data/orgLinks';

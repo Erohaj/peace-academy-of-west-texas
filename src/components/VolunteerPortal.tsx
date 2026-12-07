@@ -7,8 +7,20 @@ import { VolunteerRole } from '../types';
 import { OnboardingWizard } from './volunteer/OnboardingWizard';
 import { CertificateView } from './CertificateView';
 import { fetchMyCertificates, type CertificateRow } from '../lib/api/certificates';
+import { googleAuthEnabled } from '../lib/features';
+import type { AuthLinkError } from '../lib/authReturn';
 
-export const VolunteerPortal: React.FC = () => {
+interface VolunteerPortalProps {
+  /**
+   * Why the visitor is looking at this card rather than their dashboard, when
+   * they arrived by following a sign-in link that did not work. Read and
+   * cleared in App.tsx, because a component that reads the URL for itself
+   * cannot be mounted twice -- see the note on the donation return there.
+   */
+  linkError?: AuthLinkError | null;
+}
+
+export const VolunteerPortal: React.FC<VolunteerPortalProps> = ({ linkError = null }) => {
   const { t } = useTranslation();
   const {
     isLoggedIn,
@@ -187,9 +199,28 @@ export const VolunteerPortal: React.FC = () => {
 
             {!loginSent ? (
               <>
+              {linkError && (
+                <div className="pawtx-callout">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>
+                    {linkError.code === 'otp_expired'
+                      ? t('volunteer.linkExpired')
+                      : t('volunteer.linkFailed')}
+                  </span>
+                </div>
+              )}
+
               {/* Offered above the email form on purpose: it is one click, and
                   unlike the magic link it sends no email, so it keeps working
-                  when Supabase Auth's outbound mail is throttled. */}
+                  when Supabase Auth's outbound mail is throttled.
+
+                  Behind a flag because the project has only the email provider
+                  enabled, and an offer that cannot be kept is worse than no
+                  offer: the click leaves the site for a raw 400 on
+                  supabase.co, and loginWithGoogle cannot catch it. See
+                  googleAuthEnabled. */}
+              {googleAuthEnabled && (
+                <>
               <button
                 type="button"
                 onClick={handleGoogleSignIn}
@@ -212,6 +243,8 @@ export const VolunteerPortal: React.FC = () => {
                 </span>
                 <span className="h-px flex-1 bg-warm-taupe" />
               </div>
+                </>
+              )}
 
               <form onSubmit={handleMagicLinkSubmit} className="space-y-4">
                 <div>

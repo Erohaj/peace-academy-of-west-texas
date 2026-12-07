@@ -27,6 +27,7 @@ import { Footer } from './components/Footer';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { clearDonationParams, readDonationReturn } from './lib/donationReturn';
 import { clearTicketParams, readTicketReturn } from './lib/ticketReturn';
+import { clearAuthLinkError, readAuthLinkError } from './lib/authReturn';
 import { SITE_NAME, SITE_TITLE } from './lib/seo';
 import { ActiveTab } from './types';
 
@@ -119,6 +120,13 @@ export const App: React.FC = () => {
   // state so a closed confirmation stays closed.
   const [ticketReturn, setTicketReturn] = useState(() => readTicketReturn());
 
+  // ?error=access_denied&error_code=otp_expired -- what Supabase Auth appends
+  // when a sign-in link has expired or has already been used. Read during
+  // render like the rest, and read here rather than in the portal because the
+  // portal is not mounted until the tab is open, and the effect below is what
+  // opens it.
+  const [authLinkError] = useState(() => readAuthLinkError());
+
   // Loads events, gallery and shifts, and subscribes to auth changes. Guarded
   // inside the store against StrictMode's double effect in development.
   useEffect(() => {
@@ -169,6 +177,17 @@ export const App: React.FC = () => {
   useEffect(() => {
     if (unsubscribeRequest) setActiveTab('unsubscribe');
   }, [unsubscribeRequest, setActiveTab]);
+
+  // A sign-in link that has expired or been used already brings the visitor
+  // back with the failure in the URL and nothing else: no session, no message,
+  // and the home page rendered as though they had simply arrived. Route it to
+  // the portal, which is the one screen that can both explain it and hand out
+  // a fresh link. Consumed here and nowhere else, like the returns above.
+  useEffect(() => {
+    if (!authLinkError) return;
+    setActiveTab('volunteer');
+    clearAuthLinkError(authLinkError);
+  }, [authLinkError, setActiveTab]);
 
   /**
    * Opens the event a shared link asked for.
@@ -403,7 +422,7 @@ export const App: React.FC = () => {
 
           {activeTab === 'gallery' && <Gallery asPageTitle />}
 
-          {activeTab === 'volunteer' && lazyTab(<VolunteerPortal />)}
+          {activeTab === 'volunteer' && lazyTab(<VolunteerPortal linkError={authLinkError} />)}
 
           {activeTab === 'donate' && (
             <DonationWidget asPageTitle donationReturn={donationReturn} />
