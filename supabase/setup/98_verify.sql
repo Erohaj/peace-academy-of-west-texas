@@ -12,7 +12,9 @@ with pawtx_tables(name) as (
          ('volunteer_applications'), ('document_signatures'), ('volunteer_certificates'),
          ('rate_limit_hits'), ('event_volunteers'),
          ('email_contacts'), ('email_campaigns'), ('email_campaign_recipients'),
-         ('email_lists'), ('email_list_members')
+         ('email_lists'), ('email_list_members'),
+         ('ramadan_settings'), ('ramadan_days'), ('ramadan_calendar_events'),
+         ('ramadan_reservations'), ('ramadan_access')
 ),
 -- Таблицы с персональными данными: заявки, подписи, часы, сертификаты, RSVP,
 -- донаты, обращения. Ни у одной не должно быть политики для роли anon —
@@ -39,15 +41,22 @@ private_tables(name) as (
          ('document_signatures'), ('volunteer_certificates'),
          ('rate_limit_hits'), ('event_volunteers'),
          ('email_contacts'), ('email_campaigns'), ('email_campaign_recipients'),
-         ('email_lists'), ('email_list_members')
+         ('email_lists'), ('email_list_members'),
+         -- Календарь Рамадана закрыт целиком: его видят только вошедшие
+         -- волонтёры с доступом. В бронях — кто и когда принимает гостей, в
+         -- ramadan_access — адреса волонтёров. Настройки, дни и события сами
+         -- по себе не секрет, но календарь обещан закрытым, и anon-политика
+         -- на любой из них это обещание нарушила бы.
+         ('ramadan_settings'), ('ramadan_days'), ('ramadan_calendar_events'),
+         ('ramadan_reservations'), ('ramadan_access')
 ),
 expected(ord, name, want, got) as (
-  select 1, 'Таблиц создано', '21',
+  select 1, 'Таблиц создано', '26',
     (select count(*) from pg_tables
       where schemaname = 'public'
         and tablename in (select name from pawtx_tables))
   union all
-  select 2, 'RLS включён на всех таблицах', '21',
+  select 2, 'RLS включён на всех таблицах', '26',
     (select count(*) from pg_tables
       where schemaname = 'public' and rowsecurity
         and tablename in (select name from pawtx_tables))
@@ -324,6 +333,53 @@ expected(ord, name, want, got) as (
       where table_schema = 'public'
         and table_name = 'email_campaign_recipients'
         and column_name = 'batch_key')
+  union all
+  -- Календарь Рамадана: бронь и отмена идут только через две функции. Они
+  -- берут блокировку вечера и проверяют доступ, даты, закрытые дни, события и
+  -- правило «один слот в день» вместе с записью.
+  select 37, 'Функции брони Рамадана', '2',
+    (select count(*) from pg_proc p
+       join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'public'
+        and p.proname in ('reserve_ramadan_slot', 'cancel_ramadan_reservation'))
+  union all
+  -- Прямая запись в брони закрыта обеим ролям. Останется — и слот можно будет
+  -- занять мимо всех проверок, в том числе на чужое имя.
+  select 38, 'Брони Рамадана пишутся только функцией', '0',
+    (select count(*) from information_schema.table_privileges
+      where table_schema = 'public' and table_name = 'ramadan_reservations'
+        and privilege_type in ('INSERT', 'UPDATE', 'DELETE')
+        and grantee in ('anon', 'authenticated'))
+  union all
+  -- В брони админ правит ровно одно поле — кого пригласить. День, слот и
+  -- число гостей задним числом не меняются: иначе бронь обходит проверки.
+  select 42, 'В брони правится только «кого пригласить»', '1',
+    (select count(*) from information_schema.column_privileges
+      where table_schema = 'public' and table_name = 'ramadan_reservations'
+        and privilege_type = 'UPDATE' and grantee = 'authenticated')
+  union all
+  -- Посетитель без входа не должен мочь вызвать ни одну из функций календаря.
+  -- В PostgreSQL новая функция по умолчанию доступна PUBLIC, так что право
+  -- снимается явно.
+  select 39, 'Календарь Рамадана закрыт для anon', '0',
+    (select count(*) from pg_proc p
+       join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'public'
+        and p.proname in ('has_ramadan_access', 'ramadan_reservation_map',
+                          'reserve_ramadan_slot', 'cancel_ramadan_reservation')
+        and has_function_privilege('anon', p.oid, 'EXECUTE'))
+  union all
+  -- Два уникальных ограничения — последняя защита от двойной брони: один
+  -- волонтёр на слот и один слот на волонтёра в день.
+  select 40, 'Двойная бронь невозможна', '2',
+    (select count(*) from pg_constraint
+      where conrelid = 'public.ramadan_reservations'::regclass
+        and conname in ('ramadan_reservations_slot_once', 'ramadan_reservations_one_per_day'))
+  union all
+  -- Строка с датами сезона. Без неё календарь пустой, а бронь отвечает
+  -- «календарь не настроен».
+  select 41, 'Даты Рамадана заданы', '1',
+    (select count(*) from public.ramadan_settings)
 )
 select
   name    as "Проверка",

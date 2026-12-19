@@ -29,6 +29,12 @@ drop trigger if exists on_auth_user_created on auth.users;
 
 -- Порядок — от зависимых к базовым, хотя cascade снял бы и произвольный.
 drop table if exists
+  -- Календарь Рамадана: брони ссылаются на profiles, остальное ни на что.
+  public.ramadan_reservations,
+  public.ramadan_calendar_events,
+  public.ramadan_days,
+  public.ramadan_settings,
+  public.ramadan_access,
   public.rate_limit_hits,
   -- Рассылка: получатели ссылаются и на кампанию, и на контакт, кампания — на
   -- profiles, поэтому порядок именно такой.
@@ -84,6 +90,14 @@ drop function if exists public.email_contacts_capture() cascade;
 drop function if exists public.email_contact_upsert(text, text, text, text);
 drop function if exists public.admin_add_email_contact(text, text, text);
 drop function if exists public.unsubscribe_email_contact(uuid);
+-- Календарь Рамадана. Охранная функция идёт с cascade: на ней висят
+-- триггеры трёх таблиц.
+drop function if exists public.reserve_ramadan_slot(date, integer, integer);
+drop function if exists public.cancel_ramadan_reservation(uuid);
+drop function if exists public.ramadan_reservation_map(date, date);
+drop function if exists public.ramadan_guard_reservations() cascade;
+drop function if exists public.has_ramadan_access();
+drop function if exists public.ramadan_valid_slot_guests(integer[]);
 drop function if exists public.handle_new_user() cascade;
 drop function if exists public.sync_shift_spots_filled() cascade;
 drop function if exists public.touch_updated_at() cascade;

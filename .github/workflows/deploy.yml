@@ -70,6 +70,13 @@ jobs:
           # keeps its setting and shows the contact address instead of a
           # payment button.
           VITE_TICKETS_ENABLED: 'true'
+          # The Ramadan volunteer calendar. Off until
+          # 20261219120000_ramadan_calendar.sql has been applied to the live
+          # project (`npm run db:push`) and an admin has checked the season's
+          # dates; with the flag on and the tables missing, every volunteer
+          # who opens it sees a calendar that cannot load. Off, the #ramadan
+          # link and the admin section simply do not exist.
+          VITE_RAMADAN_CALENDAR_ENABLED: 'false'
 
       - name: Setup Pages
         uses: actions/configure-pages@v5

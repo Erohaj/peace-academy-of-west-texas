@@ -30,6 +30,7 @@ import { clearTicketParams, readTicketReturn } from './lib/ticketReturn';
 import { clearAuthLinkError, readAuthLinkError } from './lib/authReturn';
 import { SITE_NAME, SITE_TITLE } from './lib/seo';
 import { ActiveTab } from './types';
+import { ramadanCalendarEnabled } from './lib/features';
 
 // Staff-only, and a sizeable chunk of forms and tables. Loading it lazily
 // keeps it out of the bundle every ordinary visitor downloads.
@@ -52,6 +53,14 @@ const UnsubscribePage = lazy(() =>
   import('./components/UnsubscribePage').then((module) => ({ default: module.UnsubscribePage }))
 );
 
+// Volunteers with calendar access only, and only during the run-up to
+// Ramadan — no reason for anybody else to download it.
+const RamadanCalendarPage = lazy(() =>
+  import('./components/ramadan/RamadanCalendarPage').then((module) => ({
+    default: module.RamadanCalendarPage
+  }))
+);
+
 const CertificateVerify = lazy(() =>
   import('./components/CertificateVerify').then((module) => ({ default: module.CertificateVerify }))
 );
@@ -64,7 +73,10 @@ const LINKABLE_TABS: ActiveTab[] = [
   'gallery',
   'donate',
   'volunteer',
-  'admin'
+  'admin',
+  // Only while the calendar is switched on; otherwise #ramadan is an unknown
+  // hash and falls through to the home page like any other.
+  ...(ramadanCalendarEnabled ? (['ramadan'] as ActiveTab[]) : [])
 ];
 
 export const App: React.FC = () => {
@@ -315,6 +327,8 @@ export const App: React.FC = () => {
         return `${t('nav.donate')} | ${SITE_NAME}`;
       case 'admin':
         return `${t('footer.adminPanel')} | ${SITE_NAME}`;
+      case 'ramadan':
+        return `${t('ramadan.title')} | ${SITE_NAME}`;
       case 'verify':
         return `${t('common.verifyTab')} | ${SITE_NAME}`;
       case 'unsubscribe':
@@ -436,6 +450,8 @@ export const App: React.FC = () => {
             lazyTab(<UnsubscribePage token={unsubscribeRequest} />)}
 
           {activeTab === 'admin' && lazyTab(<AdminPanel />)}
+
+          {activeTab === 'ramadan' && ramadanCalendarEnabled && lazyTab(<RamadanCalendarPage />)}
         </ErrorBoundary>
       </main>
 

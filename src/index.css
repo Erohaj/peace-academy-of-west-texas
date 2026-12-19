@@ -53,6 +53,18 @@
   /* One step down from warm-taupe: the skeleton placeholders. */
   --color-taupe-deep: #D8D2C7;
   --color-muted-text: #A5A5A5;
+  /* The Ramadan volunteer calendar's own palette (src/components/ramadan/).
+     Navy for its header, green for the fasting days, gold for their
+     accents, blue for a volunteer's own slot and purple for PAWTX events.
+     Kept to that one screen: the rest of the site stays terracotta. */
+  --color-ramadan-navy: #14213D;
+  --color-ramadan-navy-deep: #0D1730;
+  --color-ramadan-green: #1F5135;
+  --color-ramadan-green-soft: #E6F2EA;
+  --color-ramadan-gold: #C9A84C;
+  --color-ramadan-gold-soft: #F7F0DC;
+  --color-ramadan-mine: #2563EB;
+  --color-ramadan-event: #7C3AED;
 
   --font-display: 'Playfair Display', Georgia, serif;
   --font-serif: 'Playfair Display', Georgia, serif;

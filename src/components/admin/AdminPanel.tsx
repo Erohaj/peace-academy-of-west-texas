@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ShieldAlert, CalendarDays, Image as ImageIcon, Inbox, Mail, HeartHandshake, HandHeart, ClipboardList, Award, Users, Send } from 'lucide-react';
+import { ShieldAlert, CalendarDays, Image as ImageIcon, Inbox, Mail, HeartHandshake, HandHeart, ClipboardList, Award, Users, Send, Moon } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import { EventsAdmin } from './EventsAdmin';
 import { GalleryAdmin } from './GalleryAdmin';
@@ -10,7 +10,9 @@ import { ApplicationsAdmin } from './ApplicationsAdmin';
 import { CertificatesAdmin } from './CertificatesAdmin';
 import { SubmissionsAdmin } from './SubmissionsAdmin';
 import { MailingAdmin } from './MailingAdmin';
+import { RamadanAdmin } from './RamadanAdmin';
 import { fetchUnhandledMessageCount } from '../../lib/api/admin';
+import { ramadanCalendarEnabled } from '../../lib/features';
 
 type AdminSection =
   | 'events'
@@ -22,7 +24,8 @@ type AdminSection =
   | 'rsvps'
   | 'messages'
   | 'mailing'
-  | 'donations';
+  | 'donations'
+  | 'ramadan';
 
 /**
  * Staff-only content management.
@@ -114,7 +117,12 @@ export const AdminPanel: React.FC = () => {
         // because the two screens share an inbox in anyone's head. No badge:
         // nothing on this list is ever waiting for an answer.
         { id: 'mailing' as const, label: 'Mailing List', icon: Send },
-        { id: 'donations' as const, label: 'Donations', icon: HeartHandshake, badge: 0 }
+        { id: 'donations' as const, label: 'Donations', icon: HeartHandshake, badge: 0 },
+        // Last, and only while the calendar is switched on: it is seasonal,
+        // and with the flag off its tables may not exist yet.
+        ...(ramadanCalendarEnabled
+          ? [{ id: 'ramadan' as const, label: 'Ramadan Calendar', icon: Moon, badge: 0 }]
+          : [])
       ],
     [unhandled]
   );
@@ -211,6 +219,7 @@ export const AdminPanel: React.FC = () => {
             )}
             {section === 'mailing' && <MailingAdmin />}
             {section === 'donations' && <SubmissionsAdmin view="donations" />}
+            {section === 'ramadan' && ramadanCalendarEnabled && <RamadanAdmin />}
           </div>
 
         </div>
