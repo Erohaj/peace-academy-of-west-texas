@@ -123,7 +123,7 @@ export const RamadanAdmin: React.FC = () => {
       <div>
         <h2 className="text-2xl font-serif font-bold text-ramadan-navy">Ramadan Calendar</h2>
         <p className="text-sm text-charcoal mt-1">Link for volunteers: pawtx.org/#ramadan</p>
-        <div className="flex flex-wrap gap-x-5 gap-y-1 mt-4 border-b border-warm-taupe">
+        <div className="flex gap-x-5 mt-4 border-b border-warm-taupe overflow-x-auto whitespace-nowrap">
           {tabs.map(({ id, label }) => (
             <button
               key={id}
@@ -132,7 +132,7 @@ export const RamadanAdmin: React.FC = () => {
                 setTab(id);
                 setNotice(null);
               }}
-              className={`-mb-px pb-2 text-sm font-semibold border-b-2 cursor-pointer ${
+              className={`-mb-px pb-2 pt-1 text-sm font-semibold border-b-2 cursor-pointer shrink-0 ${
                 tab === id ? 'border-ramadan-navy text-ramadan-navy' : 'border-transparent text-charcoal hover:text-graphite'
               }`}
             >
@@ -229,16 +229,59 @@ const OverviewTab: React.FC<{ data: RamadanData; reservations: AdminRamadanReser
 
   return (
     <div className="space-y-6">
-      <div className="grid grid-cols-3 gap-3">
+      <div className="grid grid-cols-3 gap-2 sm:gap-3">
         {cards.map(([label, value]) => (
-          <div key={label} className="bg-white rounded-xl border border-warm-taupe px-4 py-3">
-            <div className="text-2xl font-bold text-ramadan-navy">{value}</div>
+          <div key={label} className="bg-white rounded-xl border border-warm-taupe px-3 sm:px-4 py-3">
+            <div className="text-xl sm:text-2xl font-bold text-ramadan-navy">{value}</div>
             <div className="text-xs text-charcoal">{label}</div>
           </div>
         ))}
       </div>
 
-      <div className="bg-white rounded-2xl border border-warm-taupe overflow-x-auto">
+      {/* On a phone, one card per reservation; the table needs a wider screen. */}
+      <ul className="md:hidden space-y-3">
+        {reservations.length === 0 && (
+          <li className="bg-white rounded-2xl border border-warm-taupe px-4 py-6 text-center text-sm text-charcoal">No reservations yet.</li>
+        )}
+        {reservations.map((r) => {
+          const n = ramadanDayNumber(data.settings, r.day);
+          const capacity = slotLayout(data.settings, index.overrides.get(r.day))[r.slot - 1];
+          return (
+            <li key={r.id} className="bg-white rounded-2xl border border-warm-taupe p-4 space-y-3">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="font-semibold">{dateLabel(r.day)}</div>
+                  <div className="text-xs text-charcoal">
+                    {n ? `Day ${n} · ` : ''}Slot {r.slot} · {r.guests}
+                    {capacity ? ` / ${capacity}` : ''} guests
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => cancel(r)}
+                  className="min-h-11 px-2 text-sm font-bold text-red-700 hover:underline cursor-pointer shrink-0"
+                >
+                  Cancel
+                </button>
+              </div>
+              <div>
+                <div className="font-semibold">{r.volunteerName}</div>
+                {r.volunteerPhone && (
+                  <a href={`tel:${r.volunteerPhone.replace(/[^\d+]/g, '')}`} className="text-sm text-ramadan-navy underline underline-offset-2">
+                    {r.volunteerPhone}
+                  </a>
+                )}
+              </div>
+              <div>
+                <div className="text-xs font-semibold text-charcoal mb-1">Whom to invite</div>
+                <InviteNoteEditor reservation={r} run={run} />
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+
+      <div className="hidden md:block bg-white rounded-2xl border border-warm-taupe overflow-x-auto">
         <table className="w-full text-sm">
           <thead className="text-left text-xs text-charcoal border-b border-warm-taupe">
             <tr>
@@ -306,7 +349,7 @@ const InviteNoteEditor: React.FC<{ reservation: AdminRamadanReservation; run: Ru
       <textarea
         rows={2}
         maxLength={2000}
-        className="pawtx-field text-xs"
+        className="pawtx-field text-xs max-sm:text-base"
         placeholder="e.g. The Karimov family, 4 people, phone 432-…"
         value={value}
         onChange={(e) => setValue(e.target.value)}

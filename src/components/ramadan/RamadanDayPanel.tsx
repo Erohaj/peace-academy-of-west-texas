@@ -72,15 +72,20 @@ export const RamadanDayPanel: React.FC<RamadanDayPanelProps> = ({
       onClose={onClose}
       labelledBy={headingId}
       closeOnBackdrop={!busy}
-      panelClassName="max-w-md w-full max-h-[90vh] overflow-y-auto"
+      // A bottom sheet on a phone, where the thumb is; a centred card on a computer.
+      backdropClassName="items-end sm:items-center justify-center max-sm:p-0"
+      panelClassName="w-full sm:max-w-md max-h-[88vh] overflow-y-auto max-sm:rounded-b-none max-sm:border-x-0 max-sm:border-b-0"
     >
-      <div className="px-6 pt-6 pb-2 relative">
+      <div className="sm:hidden pt-2 flex justify-center" aria-hidden="true">
+        <span className="w-10 h-1 rounded-full bg-warm-taupe" />
+      </div>
+      <div className="px-5 sm:px-6 pt-4 sm:pt-6 pb-2 relative">
         <button
           type="button"
           onClick={onClose}
           disabled={busy}
           aria-label={t('ramadan.panel.close')}
-          className="absolute top-4 right-4 w-9 h-9 rounded-full hover:bg-porcelain flex items-center justify-center cursor-pointer disabled:opacity-50 text-charcoal"
+          className="absolute top-3 right-3 w-11 h-11 rounded-full hover:bg-porcelain flex items-center justify-center cursor-pointer disabled:opacity-50 text-charcoal"
         >
           <X className="w-5 h-5" />
         </button>
@@ -100,7 +105,7 @@ export const RamadanDayPanel: React.FC<RamadanDayPanelProps> = ({
         )}
       </div>
 
-      <div className="px-6 pb-6 pt-3 space-y-4">
+      <div className="px-5 sm:px-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-3 space-y-4">
         {message && (
           <div
             role={message.kind === 'error' ? 'alert' : 'status'}
@@ -134,7 +139,7 @@ export const RamadanDayPanel: React.FC<RamadanDayPanelProps> = ({
                   type="button"
                   disabled={busy}
                   onClick={() => onCancel(mine.id)}
-                  className="text-xs font-bold text-red-700 hover:underline cursor-pointer disabled:opacity-60"
+                  className="min-h-11 px-2 text-sm font-bold text-red-700 hover:underline cursor-pointer disabled:opacity-60"
                 >
                   {busy ? t('ramadan.panel.cancelling') : t('ramadan.panel.cancel')}
                 </button>
@@ -151,7 +156,7 @@ export const RamadanDayPanel: React.FC<RamadanDayPanelProps> = ({
               id="ramadan-name"
               aria-label={t('ramadan.details.name')}
               placeholder={t('ramadan.details.name')}
-              className="pawtx-field"
+              className="pawtx-field max-sm:text-base max-sm:py-3"
               autoComplete="name"
               maxLength={120}
               value={name}
@@ -163,7 +168,7 @@ export const RamadanDayPanel: React.FC<RamadanDayPanelProps> = ({
               type="tel"
               aria-label={t('ramadan.details.phone')}
               placeholder={t('ramadan.details.phone')}
-              className="pawtx-field"
+              className="pawtx-field max-sm:text-base max-sm:py-3"
               autoComplete="tel"
               inputMode="tel"
               maxLength={40}
@@ -202,7 +207,7 @@ export const RamadanDayPanel: React.FC<RamadanDayPanelProps> = ({
                     type="button"
                     disabled={busy}
                     onClick={() => onReserve(s.slot)}
-                    className="shrink-0 bg-ramadan-green hover:bg-ramadan-green/90 text-white text-xs font-bold px-5 py-2 rounded-full cursor-pointer disabled:opacity-60 flex items-center gap-1.5"
+                    className="shrink-0 min-h-11 bg-ramadan-green hover:bg-ramadan-green/90 text-white text-sm font-bold px-5 py-2 rounded-full cursor-pointer disabled:opacity-60 flex items-center gap-1.5"
                   >
                     {busy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                     {busy ? t('ramadan.panel.reserving') : t('ramadan.panel.reserve')}

@@ -21,6 +21,7 @@ import {
   indexRamadanData,
   monthOf,
   RamadanData,
+  ramadanDays,
   SlotHolders,
   todayIso
 } from '../../lib/ramadan';
@@ -29,6 +30,7 @@ import { RamadanMonth } from './RamadanMonth';
 import { RamadanDayPanel } from './RamadanDayPanel';
 import { GuestCountPicker } from './GuestCountPicker';
 import { Crescent, Lantern, NightSky } from './RamadanNight';
+import { RamadanDayList } from './RamadanDayList';
 
 type Gate = 'checking' | 'locked' | 'loading' | 'notReady' | 'error' | 'ready';
 
@@ -90,6 +92,9 @@ export const RamadanCalendarPage: React.FC = () => {
   const isAdmin = volunteer?.role === 'admin';
   const [message, setMessage] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
   // "Booked on another phone?": the same name and phone bring the bookings here.
+  // On a phone the evenings start as a list; the month grid is one tap away.
+  // A computer always shows the month.
+  const [phoneView, setPhoneView] = useState<'list' | 'month'>('list');
   const [findOpen, setFindOpen] = useState(false);
   const [findBusy, setFindBusy] = useState(false);
   const [findNote, setFindNote] = useState<{ ok: boolean; text: string } | null>(null);
@@ -296,10 +301,10 @@ export const RamadanCalendarPage: React.FC = () => {
         <Lantern className="absolute left-[8%] top-0 w-4 hidden sm:block" drop={22} />
         <Lantern className="absolute left-[16%] top-0 w-4 opacity-80" drop={44} />
         <Lantern className="absolute right-[12%] top-0 w-5" drop={30} />
-        <header className="max-w-3xl mx-auto px-4 pt-12 pb-4 text-center">
+        <header className="max-w-3xl mx-auto px-4 pt-8 sm:pt-12 pb-4 text-center">
           <Crescent className="w-10 h-10 mx-auto" />
           <p className="mt-3 text-xs font-semibold uppercase tracking-[0.3em] text-ramadan-gold">{t('ramadan.greeting')}</p>
-          <h1 className="text-3xl sm:text-4xl font-serif font-bold mt-2">{t('ramadan.title')}</h1>
+          <h1 className="text-2xl sm:text-4xl font-serif font-bold mt-2">{t('ramadan.title')}</h1>
           <p className="text-sm text-white/70 mt-2">
             {shortDate(settings.firstFastingDay)} – {shortDate(settings.lastFastingDay)}
             <span className="mx-2 text-ramadan-gold">·</span>
@@ -311,25 +316,55 @@ export const RamadanCalendarPage: React.FC = () => {
       <div className="max-w-3xl mx-auto px-3 sm:px-4 space-y-5 -mt-10 relative">
         {/* Step 1, then step 2 is the calendar itself. */}
         <div className="bg-white rounded-2xl border border-warm-taupe shadow-sm px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-          <div>
+          <div className="min-w-0">
             <div className="text-sm font-bold">{t('ramadan.steps.guests')}</div>
-            <div className="text-xs text-charcoal">{t('ramadan.steps.dates')}</div>
+            <div className="text-xs text-charcoal">
+              <span className="sm:hidden">{t('ramadan.steps.datesPhone')}</span>
+              <span className="hidden sm:inline">{t('ramadan.steps.dates')}</span>
+            </div>
           </div>
           <GuestCountPicker value={guestCount} onChange={setGuestCount} max={maxGuests} />
         </div>
 
-        <RamadanMonth
-          year={view.year}
-          month={view.month}
-          language={language}
-          getDay={getDay}
-          onPrev={() => shiftMonth(-1)}
-          onNext={() => shiftMonth(1)}
-          onSelect={openDay}
-          holders={holders}
-        />
+        <div className="sm:hidden flex justify-center">
+          <div role="tablist" aria-label={t('ramadan.viewLabel')} className="inline-flex rounded-full bg-white border border-warm-taupe p-1">
+            {(['list', 'month'] as const).map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                role="tab"
+                aria-selected={phoneView === mode}
+                onClick={() => setPhoneView(mode)}
+                className={`px-5 py-2 rounded-full text-sm font-semibold cursor-pointer ${
+                  phoneView === mode ? 'bg-ramadan-navy text-white' : 'text-charcoal'
+                }`}
+              >
+                {t(`ramadan.view.${mode}`)}
+              </button>
+            ))}
+          </div>
+        </div>
 
-        <Legend />
+        <div className={phoneView === 'list' ? 'sm:hidden' : 'hidden'}>
+          <RamadanDayList days={ramadanDays(settings).map(getDay)} language={language} onSelect={openDay} />
+        </div>
+
+        <div className={phoneView === 'month' ? '' : 'hidden sm:block'}>
+          <RamadanMonth
+            year={view.year}
+            month={view.month}
+            language={language}
+            getDay={getDay}
+            onPrev={() => shiftMonth(-1)}
+            onNext={() => shiftMonth(1)}
+            onSelect={openDay}
+            holders={holders}
+          />
+        </div>
+
+        <div className={phoneView === 'month' ? '' : 'hidden sm:block'}>
+          <Legend />
+        </div>
 
         {data.myReservations.length > 0 && (
           <div>
@@ -394,7 +429,7 @@ export const RamadanCalendarPage: React.FC = () => {
                 <input
                   aria-label={t('ramadan.details.name')}
                   placeholder={t('ramadan.details.name')}
-                  className="pawtx-field"
+                  className="pawtx-field max-sm:text-base"
                   autoComplete="name"
                   maxLength={120}
                   value={details.name}
@@ -405,7 +440,7 @@ export const RamadanCalendarPage: React.FC = () => {
                   inputMode="tel"
                   aria-label={t('ramadan.details.phone')}
                   placeholder={t('ramadan.details.phone')}
-                  className="pawtx-field"
+                  className="pawtx-field max-sm:text-base"
                   autoComplete="tel"
                   maxLength={40}
                   value={details.phone}
@@ -546,7 +581,7 @@ const SharedPasswordForm: React.FC<{ onUnlocked: () => void }> = ({ onUnlocked }
           <input
             id="ramadan-password"
             type="password"
-            className="pawtx-field"
+            className="pawtx-field max-sm:text-base"
             autoComplete="current-password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}

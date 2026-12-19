@@ -449,6 +449,9 @@ const resources = {
       ramadan: {
         title: "Ramadan Volunteer Calendar",
         greeting: "Ramadan Mubarak",
+        dayShort: "Day",
+        viewLabel: "How to show the evenings",
+        view: { list: "List", month: "Month" },
         subtitle: "Guest invitation slots and PAWTX events",
         season: "Ramadan {{year}}",
         firstDay: "First fasting day",
@@ -529,6 +532,7 @@ const resources = {
           guests: "How many guests will you invite?",
           guestsHint: "Each slot shows the most guests it can take.",
           dates: "Then tap a green day to reserve.",
+          datesPhone: "Then tap an evening to reserve.",
           invite: "3. PAWTX writes whom to invite. You will see it under My reservations."
         },
         fewer: "Fewer guests",
@@ -1020,6 +1024,9 @@ const resources = {
       ramadan: {
         title: "Calendario de Voluntarios de Ramadán",
         greeting: "Ramadán Mubarak",
+        dayShort: "Día",
+        viewLabel: "Cómo mostrar las noches",
+        view: { list: "Lista", month: "Mes" },
         subtitle: "Turnos para invitar huéspedes y eventos de PAWTX",
         season: "Ramadán {{year}}",
         firstDay: "Primer día de ayuno",
@@ -1100,6 +1107,7 @@ const resources = {
           guests: "¿Cuántos invitados vas a recibir?",
           guestsHint: "Cada turno indica cuántos invitados admite como máximo.",
           dates: "Luego toca un día verde para reservar.",
+          datesPhone: "Luego toca una noche para reservar.",
           invite: "3. PAWTX escribe a quién invitar. Lo verás en Mis reservas."
         },
         fewer: "Menos invitados",
