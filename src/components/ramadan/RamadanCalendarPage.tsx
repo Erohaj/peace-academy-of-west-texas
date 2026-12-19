@@ -382,7 +382,8 @@ const Legend: React.FC = () => {
     ['border border-ramadan-green bg-ramadan-green-soft', t('ramadan.legend.available')],
     ['bg-ramadan-mine', t('ramadan.legend.mine')],
     ['bg-gray-300', t('ramadan.legend.full')],
-    ['bg-ramadan-event', t('ramadan.legend.event')]
+    ['bg-ramadan-event', t('ramadan.legend.event')],
+    ['bg-ramadan-gold', t('ramadan.legend.holiday')]
   ];
   return (
     <div className="flex flex-wrap justify-center gap-x-5 gap-y-1.5 text-xs text-charcoal">

@@ -92,6 +92,12 @@ export const RamadanDayPanel: React.FC<RamadanDayPanelProps> = ({
         <h2 id={headingId} className="text-2xl font-serif font-bold text-ramadan-navy mt-1 pr-8">
           {formatIsoDate(day.iso, language, { weekday: 'long', month: 'long', day: 'numeric' })}
         </h2>
+        {day.note && (
+          <p className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-ramadan-gold-soft px-3 py-1 text-xs font-semibold text-ramadan-navy">
+            <span className="w-1.5 h-1.5 rounded-full bg-ramadan-gold" />
+            {day.note}
+          </p>
+        )}
       </div>
 
       <div className="px-6 pb-6 pt-3 space-y-4">

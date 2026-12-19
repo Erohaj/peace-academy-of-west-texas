@@ -553,7 +553,7 @@ const DaysTab: React.FC<{ data: RamadanData; reservations: AdminRamadanReservati
                     ) : override?.unavailable ? (
                       <span className="font-bold text-gray-600">Not available{override.note ? `: ${override.note}` : ''}</span>
                     ) : (
-                      <span className="text-ramadan-green">Open</span>
+                      <span className="text-ramadan-green">Open{override?.note ? <span className="text-ramadan-navy">: {override.note}</span> : null}</span>
                     )}
                   </td>
                   <td className="px-4 py-2 text-xs">

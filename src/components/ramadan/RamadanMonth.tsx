@@ -121,6 +121,7 @@ const DayCell: React.FC<{
     longLabel,
     day.isEid ? t('ramadan.eid') : null,
     day.isFirstNight ? t('ramadan.firstNight') : null,
+    day.status !== 'unavailable' ? day.note : null,
     statusText
   ]
     .filter(Boolean)
@@ -161,6 +162,14 @@ const DayCell: React.FC<{
 
       {day.status === 'unavailable' && day.note && (
         <span className="mt-auto hidden sm:block text-[10px] text-gray-400 truncate">{day.note}</span>
+      )}
+
+      {/* A note on an open day, such as a school holiday: shown, not blocking. */}
+      {day.status !== 'unavailable' && day.status !== 'event' && day.note && (
+        <span className="mt-0.5 flex items-center gap-1 min-w-0" title={day.note}>
+          <span className="w-1.5 h-1.5 rounded-full bg-ramadan-gold shrink-0" />
+          <span className="hidden sm:block text-[10px] font-semibold text-ramadan-navy/80 truncate">{day.note}</span>
+        </span>
       )}
 
       {day.ramadanDay !== null && day.status !== 'event' && day.status !== 'unavailable' && (

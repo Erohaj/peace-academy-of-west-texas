@@ -835,3 +835,12 @@ grant execute on function public.cancel_ramadan_reservation(uuid) to authenticat
 insert into public.ramadan_settings (id, first_fasting_day, last_fasting_day, eid_date)
 values (true, date '2027-02-08', date '2027-03-08', date '2027-03-09')
 on conflict (id) do nothing;
+
+-- Harmony Public Schools (West Texas) days off for students and staff that
+-- fall in Ramadan 2027: a note on an open day, so the evening stays
+-- reservable. Admins edit or clear them on the Days tab.
+insert into public.ramadan_days (day, note)
+values
+  (date '2027-02-15', 'Teacher holiday: Presidents'' Day'),
+  (date '2027-03-08', 'Teacher holiday: Spring Break (Mar 8-12)')
+on conflict (day) do nothing;

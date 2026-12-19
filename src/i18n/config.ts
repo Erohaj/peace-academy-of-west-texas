@@ -486,6 +486,7 @@ const resources = {
           mine: "Yours",
           full: "Taken",
           event: "PAWTX event",
+          holiday: "Teacher holiday",
           unavailable: "Not available",
           eid: "Eid al-Fitr"
         },
@@ -1042,6 +1043,7 @@ const resources = {
           mine: "Tuyo",
           full: "Ocupado",
           event: "Evento de PAWTX",
+          holiday: "Feriado docente",
           unavailable: "No disponible",
           eid: "Eid al-Fitr"
         },
