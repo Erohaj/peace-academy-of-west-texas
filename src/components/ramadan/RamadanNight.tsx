@@ -15,7 +15,7 @@ export const NightSky: React.FC<{ className?: string; children: React.ReactNode 
   <div className={`relative overflow-hidden bg-gradient-to-b from-ramadan-navy-deep via-ramadan-navy to-[#1d2f55] text-white ${className}`}>
     <div aria-hidden="true" className="absolute inset-0 opacity-[0.07]" style={{ backgroundImage: PATTERN, backgroundSize: '56px 56px' }} />
     <Stars />
-    <div className="relative">{children}</div>
+    <div className="relative w-full">{children}</div>
   </div>
 );
 
@@ -24,7 +24,7 @@ const STAR_POINTS: [number, number, number][] = [
 ];
 
 const Stars: React.FC = () => (
-  <svg aria-hidden="true" className="absolute inset-0 w-full h-full" preserveAspectRatio="none" viewBox="0 0 100 80">
+  <svg aria-hidden="true" className="absolute inset-0 w-full h-full" preserveAspectRatio="xMidYMid slice" viewBox="0 0 100 80">
     {STAR_POINTS.map(([x, y, r], i) => (
       <circle key={i} cx={x} cy={y} r={r * 0.35} fill="#F7F0DC" opacity={0.35 + (i % 3) * 0.15} />
     ))}
