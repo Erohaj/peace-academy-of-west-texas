@@ -41,7 +41,29 @@ type Tab = 'overview' | 'season' | 'days' | 'events' | 'access';
 const EVENT_COLORS = ['#7C3AED', '#EA580C', '#2563EB', '#0F766E', '#DB2777', '#A64D32'];
 
 /** Plain-English reasons for what the database refused. */
-function adminError(error: ActionError): string {
+/**
+ * The database's own words, for the cases the switch below does not name, so
+ * an admin (or whoever helps them) can tell a missing migration from a typo.
+ */
+function rawDetail(raw: unknown): string {
+  if (!raw || typeof raw !== 'object') return '';
+  const r = raw as { code?: unknown; message?: unknown };
+  const message = typeof r.message === 'string' ? r.message.trim() : '';
+  const code = typeof r.code === 'string' ? r.code : '';
+  if (!message && !code) return '';
+  return ` (${[message, code].filter(Boolean).join(' · ')})`;
+}
+
+function adminError(error: ActionError, raw?: unknown): string {
+  const r = (raw ?? {}) as { code?: unknown; message?: unknown };
+  const code = typeof r.code === 'string' ? r.code : '';
+  const message = typeof r.message === 'string' ? r.message : '';
+  if (code === 'PGRST202' || code === '42883' || /could not find the function/i.test(message)) {
+    return 'The calendar part of the database is not installed or is out of date. Run the Ramadan migrations in the Supabase SQL Editor, then try again.';
+  }
+  if (code === '21000' && /where clause/i.test(message)) {
+    return 'The database refused this change. Run the latest Ramadan migration (20261219230000_ramadan_password_where.sql) in the Supabase SQL Editor, then try again.';
+  }
   switch (error) {
     case 'ramadan_reservations_in_the_way':
       return 'Some volunteers already hold slots this change would remove. Cancel those reservations first (Overview tab), then try again.';
@@ -54,7 +76,7 @@ function adminError(error: ActionError): string {
     case 'ramadan_not_configured':
       return 'The Ramadan settings row is missing. Has the migration been applied?';
     default:
-      return 'The change was not saved. Check the values and try again.';
+      return `The change was not saved.${rawDetail(raw)}`;
   }
 }
 
@@ -101,7 +123,7 @@ export const RamadanAdmin: React.FC = () => {
         setNotice({ kind: 'ok', text: success });
         return true;
       } catch (error) {
-        setNotice({ kind: 'error', text: adminError(reportError('Ramadan admin change failed', error)) });
+        setNotice({ kind: 'error', text: adminError(reportError('Ramadan admin change failed', error), error) });
         return false;
       } finally {
         await load();

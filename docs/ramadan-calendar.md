@@ -17,8 +17,10 @@ portal card and the admin section do not exist.
 
 1. **Apply the migration** to the live project:
    `npm run db:push` (or paste
-   `supabase/migrations/20261219120000_ramadan_calendar.sql` into the SQL
-   editor — it is safe to run twice). It creates five tables and inserts the
+   `supabase/migrations/20261219120000_ramadan_calendar.sql` and then
+   `supabase/migrations/20261219230000_ramadan_password_where.sql` into the
+   SQL editor — both are safe to run twice; the second fixes setting the
+   shared password, which Supabase refused without it). It creates five tables and inserts the
    expected 2027 dates: first fast Monday 8 February, last fast Monday 8 March,
    Eid Tuesday 9 March.
 2. **Turn on anonymous sign-ins** in Supabase → Authentication → Sign In /

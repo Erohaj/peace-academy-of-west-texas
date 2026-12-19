@@ -92,9 +92,9 @@ export const RamadanCalendarPage: React.FC = () => {
   const isAdmin = volunteer?.role === 'admin';
   const [message, setMessage] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
   // "Booked on another phone?": the same name and phone bring the bookings here.
-  // On a phone the evenings start as a list; the month grid is one tap away.
-  // A computer always shows the month.
-  const [phoneView, setPhoneView] = useState<'list' | 'month'>('list');
+  // A phone opens on the month, like a computer; the list of evenings is one
+  // tap away for anyone who finds the small squares hard to hit.
+  const [phoneView, setPhoneView] = useState<'list' | 'month'>('month');
   const [findOpen, setFindOpen] = useState(false);
   const [findBusy, setFindBusy] = useState(false);
   const [findNote, setFindNote] = useState<{ ok: boolean; text: string } | null>(null);
@@ -328,7 +328,7 @@ export const RamadanCalendarPage: React.FC = () => {
 
         <div className="sm:hidden flex justify-center">
           <div role="tablist" aria-label={t('ramadan.viewLabel')} className="inline-flex rounded-full bg-white border border-warm-taupe p-1">
-            {(['list', 'month'] as const).map((mode) => (
+            {(['month', 'list'] as const).map((mode) => (
               <button
                 key={mode}
                 type="button"
