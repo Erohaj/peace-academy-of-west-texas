@@ -299,6 +299,10 @@ export type ActiveTab =
   | 'donate'
   | 'volunteer'
   | 'admin'
+  // The Ramadan volunteer calendar. Linkable as #ramadan, reached from the
+  // volunteer portal; signed-in volunteers with access only, and absent from
+  // the menu for everybody else. Behind VITE_RAMADAN_CALENDAR_ENABLED.
+  | 'ramadan'
   // Reached by scanning the QR on a certificate, not from the navigation. The
   // visitor is a school registrar or a court officer checking somebody else's
   // document, so it is deliberately absent from the menu.
@@ -339,6 +343,25 @@ export type ActionError =
   // both before submitting, so this is the defensive case — mapped anyway,
   // because "something went wrong" would hide a fixable typo.
   | 'invalid_volunteer_details'
+  // The Ramadan volunteer calendar (PA020-PA031). Kept apart from the shift
+  // codes because the calendar tells a volunteer exactly which rule stopped
+  // them: a closed evening, an event evening, a slot somebody just took.
+  | 'ramadan_no_access'
+  | 'ramadan_not_configured'
+  | 'ramadan_not_a_ramadan_day'
+  | 'ramadan_day_passed'
+  | 'ramadan_day_unavailable'
+  | 'ramadan_event_day'
+  | 'ramadan_invalid_slot'
+  | 'ramadan_already_reserved_day'
+  | 'ramadan_slot_taken'
+  | 'ramadan_cancel_closed'
+  | 'ramadan_reservations_in_the_way'
+  | 'ramadan_reservation_not_found'
+  | 'ramadan_invalid_guest_count'
+  | 'ramadan_not_open'
+  | 'ramadan_invalid_name'
+  | 'ramadan_invalid_password'
   | 'not_configured'
   | 'unauthenticated'
   | 'rate_limited'

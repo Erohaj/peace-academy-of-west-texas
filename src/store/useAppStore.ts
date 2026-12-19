@@ -273,13 +273,28 @@ export const useAppStore = create<AppState>((set, get) => ({
       // SIGNED_IN fires only on a fresh sign-in; INITIAL_SESSION (restoring an
       // existing session on every page load) must not hijack navigation.
       if (event === 'SIGNED_IN') {
-        set((state) => (state.activeTab === 'admin' ? {} : { activeTab: 'volunteer' }));
+        // The Ramadan calendar is a destination of its own too: somebody who
+        // signs in from it (or from a #ramadan link) stays there.
+        set((state) =>
+          state.activeTab === 'admin' || state.activeTab === 'ramadan' ? {} : { activeTab: 'volunteer' }
+        );
       }
 
       if (!session?.user) {
         set((state) => {
           // The ledger goes with the profile: leaving it behind would show the
           // previous volunteer's hours to whoever signs in next.
+          const raw = { ...state.raw, profile: null, takenShiftIds: [], serviceLog: [] };
+          return { isLoggedIn: false, authStatus: 'ready', raw, ...derive(raw, state.language) };
+        });
+        return;
+      }
+
+      // An anonymous session is a browser that opened the Ramadan calendar link
+      // and nothing more: it has no profile, no shifts and no hours. To the
+      // rest of the site it is nobody, so the portal still offers sign-in.
+      if (session.user.is_anonymous) {
+        set((state) => {
           const raw = { ...state.raw, profile: null, takenShiftIds: [], serviceLog: [] };
           return { isLoggedIn: false, authStatus: 'ready', raw, ...derive(raw, state.language) };
         });

@@ -407,6 +407,112 @@ export interface Database {
         ];
       };
 
+      // Ramadan volunteer calendar — 20261219120000_ramadan_calendar.sql.
+      // Every table is readable only by a signed-in account with calendar
+      // access (has_ramadan_access) and writable only by admins, except
+      // reservations, which only the two functions below write.
+      ramadan_settings: {
+        // shared_password_hash is deliberately absent: SELECT on this table is
+        // granted column by column without it, so `select('*')` is refused.
+        // Read with RAMADAN_SETTINGS_COLUMNS (src/lib/api/ramadan.ts).
+        Row: {
+          id: boolean;
+          first_fasting_day: string;
+          last_fasting_day: string;
+          eid_date: string;
+          default_slot_guests: number[];
+          allow_volunteer_cancel: boolean;
+          cancel_cutoff_hours: number;
+          password_version: number;
+          updated_at: string;
+          updated_by: string | null;
+        };
+        // One row, created by the migration; insert and delete are revoked.
+        Insert: never;
+        Update: {
+          first_fasting_day?: string;
+          last_fasting_day?: string;
+          eid_date?: string;
+          default_slot_guests?: number[];
+          allow_volunteer_cancel?: boolean;
+          cancel_cutoff_hours?: number;
+        };
+        Relationships: [];
+      };
+
+      ramadan_days: {
+        Row: {
+          day: string;
+          slot_guests: number[] | null;
+          unavailable: boolean;
+          note: string | null;
+          updated_at: string;
+          updated_by: string | null;
+        };
+        Insert: {
+          day: string;
+          slot_guests?: number[] | null;
+          unavailable?: boolean;
+          note?: string | null;
+        };
+        Update: {
+          slot_guests?: number[] | null;
+          unavailable?: boolean;
+          note?: string | null;
+        };
+        Relationships: [];
+      };
+
+      ramadan_calendar_events: {
+        Row: {
+          id: string;
+          event_date: string;
+          title: string;
+          description: string | null;
+          color: string;
+          created_at: string;
+          updated_at: string;
+          created_by: string | null;
+        };
+        // created_by is the session's, not the request's: not granted.
+        Insert: {
+          event_date: string;
+          title: string;
+          description?: string | null;
+          color?: string;
+        };
+        Update: {
+          event_date?: string;
+          title?: string;
+          description?: string | null;
+          color?: string;
+        };
+        Relationships: [];
+      };
+
+      ramadan_reservations: {
+        Row: {
+          id: string;
+          day: string;
+          slot: number;
+          /** The browser's auth user (usually anonymous), not a profile. */
+          user_id: string;
+          volunteer_name: string;
+          volunteer_phone: string | null;
+          guests: number;
+          invite_note: string | null;
+          created_at: string;
+          updated_at: string;
+        };
+        // Created only by reserve_ramadan_slot, removed only by
+        // cancel_ramadan_reservation. Admins may write invite_note, nothing else.
+        Insert: never;
+        Update: {
+          invite_note?: string | null;
+        };
+        Relationships: [];
+      };
+
       service_log: {
         Row: {
           id: string;
@@ -1033,6 +1139,38 @@ export interface Database {
        * `FOR UPDATE` lock on the row that carries the capacity while it
        * checks it, which is what stops two people taking one last place.
        */
+      has_ramadan_access: {
+        Args: Record<string, never>;
+        Returns: boolean;
+      };
+      ramadan_reservation_map: {
+        Args: { p_from: string; p_to: string };
+        Returns: { day: string; slot: number; mine: boolean }[];
+      };
+      reserve_ramadan_slot: {
+        Args: { p_day: string; p_slot: number; p_guests: number; p_name: string; p_phone?: string | null };
+        Returns: Database['public']['Tables']['ramadan_reservations']['Row'];
+      };
+      cancel_ramadan_reservation: {
+        Args: { p_id: string };
+        Returns: undefined;
+      };
+      claim_ramadan_reservations: {
+        Args: { p_name: string; p_phone: string };
+        Returns: number;
+      };
+      unlock_ramadan_calendar: {
+        Args: { p_password: string };
+        Returns: boolean;
+      };
+      admin_set_ramadan_password: {
+        Args: { p_password: string };
+        Returns: undefined;
+      };
+      ramadan_password_status: {
+        Args: Record<string, never>;
+        Returns: { is_set: boolean; password_version: number; browsers_in: number }[];
+      };
       signup_event_volunteer: {
         Args: {
           p_shift_id: string;

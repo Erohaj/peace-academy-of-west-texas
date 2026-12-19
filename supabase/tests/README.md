@@ -106,6 +106,36 @@ leaves the booking pending, that an expiry and a refund each release the seat
 exactly once, and that a donation session still goes down the donation path
 with no booking invented for it.
 
+## The Ramadan volunteer calendar
+
+`ramadan_calendar.sql` covers the shared password (no browser in before it is
+set, a wrong password lets nobody in, the right one lets that browser in,
+changing it locks every browser out again while reservations stay, too many
+wrong tries are refused, the hash cannot be read), the booking rules (a name is
+required, one volunteer per slot, one slot per browser per evening, nothing
+outside the fasting days, nothing on a closed day or an event day, no slot the
+day's layout does not have, no direct inserts), what admins can see and change,
+the guard that refuses an admin edit which would strand a reservation, and the
+cancellation window. It runs in one transaction and rolls back, so it leaves the
+live season's dates alone:
+
+```bash
+psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/ramadan_calendar.sql
+```
+
+It does not cover the race, because that needs separate connections. To check
+it, let thirty test browsers in (insert thirty `auth.users` rows and a
+`ramadan_unlocked` row for each at the current `password_version`) and let
+them all press the same slot at once; exactly one reservation must come out:
+
+```bash
+for i in $(seq 1 30); do
+  psql "$DB_URL" -c "select set_config('request.jwt.claim.sub', '<uuid $i>', false),
+    set_config('request.jwt.claims', '{\"sub\":\"<uuid $i>\",\"is_anonymous\":true}', false);
+    set role authenticated; select public.reserve_ramadan_slot('<a fasting day>', 1, 1, 'Volunteer $i');" &
+done; wait
+```
+
 ## What these cannot cover
 
 A real Stripe Checkout page, a real card, and a real receipt from Resend. The

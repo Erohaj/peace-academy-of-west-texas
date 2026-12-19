@@ -9,6 +9,7 @@ import { CertificateView } from './CertificateView';
 import { fetchMyCertificates, type CertificateRow } from '../lib/api/certificates';
 import { googleAuthEnabled } from '../lib/features';
 import type { AuthLinkError } from '../lib/authReturn';
+import { RamadanPortalCard } from './ramadan/RamadanPortalCard';
 
 interface VolunteerPortalProps {
   /**
@@ -364,6 +365,10 @@ export const VolunteerPortal: React.FC<VolunteerPortalProps> = ({ linkError = nu
             </button>
           </div>
         </div>
+
+        {/* Renders nothing unless the calendar is switched on and this
+            account may open it. */}
+        <RamadanPortalCard />
 
         {/* Dashboard Main Grid Layout */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">

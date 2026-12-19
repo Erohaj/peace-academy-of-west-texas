@@ -100,3 +100,18 @@ export const googleAuthEnabled = import.meta.env.VITE_GOOGLE_AUTH_ENABLED === 't
 
 /** Address shown when a visitor wants to give or book but payment is off. */
 export { ORG_EMAIL as CONTACT_EMAIL } from '../data/orgLinks';
+
+/**
+ * The Ramadan volunteer calendar (#ramadan, and its section in the admin
+ * panel).
+ *
+ * Needs supabase/migrations/20261219120000_ramadan_calendar.sql applied to the
+ * live project first. With the flag on and the migration missing, every
+ * volunteer would open a calendar that says it cannot load — so the flag is
+ * what lets the code merge before the database is ready, and the commit that
+ * turns it on records the day the calendar opened.
+ *
+ * Flip by setting VITE_RAMADAN_CALENDAR_ENABLED=true in .env.local and in the
+ * GitHub Actions build environment.
+ */
+export const ramadanCalendarEnabled = import.meta.env.VITE_RAMADAN_CALENDAR_ENABLED === 'true';
