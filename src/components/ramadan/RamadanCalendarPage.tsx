@@ -28,7 +28,6 @@ import {
 import type { ActionError } from '../../types';
 import { RamadanMonth } from './RamadanMonth';
 import { RamadanDayPanel } from './RamadanDayPanel';
-import { GuestCountPicker } from './GuestCountPicker';
 import { Crescent, Lantern, NightSky } from './RamadanNight';
 import { RamadanDayList } from './RamadanDayList';
 
@@ -81,8 +80,8 @@ export const RamadanCalendarPage: React.FC = () => {
   const [view, setView] = useState<{ year: number; month: number } | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  // Step 1: how many guests the volunteer will invite. Carried into every
-  // reservation they make until they change it.
+  // How many guests the volunteer will invite, picked in the booking window
+  // and kept for their next booking.
   const [guestCount, setGuestCount] = useState(5);
   // Typed at the first reservation, remembered by this browser for the next.
   const [details, setDetails] = useState(readSavedDetails);
@@ -92,9 +91,9 @@ export const RamadanCalendarPage: React.FC = () => {
   const isAdmin = volunteer?.role === 'admin';
   const [message, setMessage] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
   // "Booked on another phone?": the same name and phone bring the bookings here.
-  // On a phone the evenings start as a list; the month grid is one tap away.
-  // A computer always shows the month.
-  const [phoneView, setPhoneView] = useState<'list' | 'month'>('list');
+  // A phone opens on the month, like a computer; the list of evenings is one
+  // tap away for anyone who finds the small squares hard to hit.
+  const [phoneView, setPhoneView] = useState<'list' | 'month'>('month');
   const [findOpen, setFindOpen] = useState(false);
   const [findBusy, setFindBusy] = useState(false);
   const [findNote, setFindNote] = useState<{ ok: boolean; text: string } | null>(null);
@@ -310,25 +309,14 @@ export const RamadanCalendarPage: React.FC = () => {
             <span className="mx-2 text-ramadan-gold">·</span>
             {t('ramadan.eid')} {shortDate(settings.eidDate)}
           </p>
+          <p className="text-xs text-ramadan-gold-soft/80 mt-3">{t('ramadan.pickDay')}</p>
         </header>
       </NightSky>
 
       <div className="max-w-3xl mx-auto px-3 sm:px-4 space-y-5 -mt-10 relative">
-        {/* Step 1, then step 2 is the calendar itself. */}
-        <div className="bg-white rounded-2xl border border-warm-taupe shadow-sm px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="min-w-0">
-            <div className="text-sm font-bold">{t('ramadan.steps.guests')}</div>
-            <div className="text-xs text-charcoal">
-              <span className="sm:hidden">{t('ramadan.steps.datesPhone')}</span>
-              <span className="hidden sm:inline">{t('ramadan.steps.dates')}</span>
-            </div>
-          </div>
-          <GuestCountPicker value={guestCount} onChange={setGuestCount} max={maxGuests} />
-        </div>
-
         <div className="sm:hidden flex justify-center">
           <div role="tablist" aria-label={t('ramadan.viewLabel')} className="inline-flex rounded-full bg-white border border-warm-taupe p-1">
-            {(['list', 'month'] as const).map((mode) => (
+            {(['month', 'list'] as const).map((mode) => (
               <button
                 key={mode}
                 type="button"
