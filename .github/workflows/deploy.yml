@@ -76,7 +76,7 @@ jobs:
           # dates; with the flag on and the tables missing, every volunteer
           # who opens it sees a calendar that cannot load. Off, the #ramadan
           # link and the admin section simply do not exist.
-          VITE_RAMADAN_CALENDAR_ENABLED: 'false'
+          VITE_RAMADAN_CALENDAR_ENABLED: 'true'
 
       - name: Setup Pages
         uses: actions/configure-pages@v5
