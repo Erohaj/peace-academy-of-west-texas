@@ -448,6 +448,7 @@ const resources = {
       // which is why nothing here ever asks for a guest's name.
       ramadan: {
         title: "Ramadan Volunteer Calendar",
+        greeting: "Ramadan Mubarak",
         subtitle: "Guest invitation slots and PAWTX events",
         season: "Ramadan {{year}}",
         firstDay: "First fasting day",
@@ -1005,6 +1006,7 @@ const resources = {
       },
       ramadan: {
         title: "Calendario de Voluntarios de Ramadán",
+        greeting: "Ramadán Mubarak",
         subtitle: "Turnos para invitar huéspedes y eventos de PAWTX",
         season: "Ramadán {{year}}",
         firstDay: "Primer día de ayuno",

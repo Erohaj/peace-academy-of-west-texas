@@ -27,6 +27,7 @@ import type { ActionError } from '../../types';
 import { RamadanMonth } from './RamadanMonth';
 import { RamadanDayPanel } from './RamadanDayPanel';
 import { GuestCountPicker } from './GuestCountPicker';
+import { Crescent, Lantern, NightSky } from './RamadanNight';
 
 type Gate = 'checking' | 'locked' | 'loading' | 'notReady' | 'error' | 'ready';
 
@@ -257,19 +258,25 @@ export const RamadanCalendarPage: React.FC = () => {
 
   return (
     <section className="bg-parchment min-h-screen text-graphite pb-16">
-      <header className="max-w-3xl mx-auto px-4 pt-10 pb-6 text-center">
-        <Moon className="w-6 h-6 text-ramadan-gold mx-auto" aria-hidden="true" />
-        <h1 className="text-3xl sm:text-4xl font-serif font-bold text-ramadan-navy mt-2">{t('ramadan.title')}</h1>
-        <p className="text-sm text-charcoal mt-2">
-          {shortDate(settings.firstFastingDay)} – {shortDate(settings.lastFastingDay)}
-          <span className="mx-2 text-ramadan-gold">·</span>
-          {t('ramadan.eid')} {shortDate(settings.eidDate)}
-        </p>
-      </header>
+      <NightSky className="pb-14">
+        <Lantern className="absolute left-[8%] top-0 w-4 hidden sm:block" drop={22} />
+        <Lantern className="absolute left-[16%] top-0 w-4 opacity-80" drop={44} />
+        <Lantern className="absolute right-[12%] top-0 w-5" drop={30} />
+        <header className="max-w-3xl mx-auto px-4 pt-12 pb-4 text-center">
+          <Crescent className="w-10 h-10 mx-auto" />
+          <p className="mt-3 text-xs font-semibold uppercase tracking-[0.3em] text-ramadan-gold">{t('ramadan.greeting')}</p>
+          <h1 className="text-3xl sm:text-4xl font-serif font-bold mt-2">{t('ramadan.title')}</h1>
+          <p className="text-sm text-white/70 mt-2">
+            {shortDate(settings.firstFastingDay)} – {shortDate(settings.lastFastingDay)}
+            <span className="mx-2 text-ramadan-gold">·</span>
+            {t('ramadan.eid')} {shortDate(settings.eidDate)}
+          </p>
+        </header>
+      </NightSky>
 
-      <div className="max-w-3xl mx-auto px-3 sm:px-4 space-y-5">
+      <div className="max-w-3xl mx-auto px-3 sm:px-4 space-y-5 -mt-10 relative">
         {/* Step 1, then step 2 is the calendar itself. */}
-        <div className="bg-white rounded-2xl border border-warm-taupe px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="bg-white rounded-2xl border border-warm-taupe shadow-sm px-4 py-3 flex flex-wrap items-center justify-between gap-3">
           <div>
             <div className="text-sm font-bold">{t('ramadan.steps.guests')}</div>
             <div className="text-xs text-charcoal">{t('ramadan.steps.dates')}</div>
@@ -428,13 +435,17 @@ const SharedPasswordForm: React.FC<{ onUnlocked: () => void }> = ({ onUnlocked }
   };
 
   return (
-    <section className="py-16 bg-parchment min-h-[70vh] flex items-center justify-center text-graphite">
+    <NightSky className="min-h-[80vh] flex items-center justify-center py-16">
+      <Lantern className="absolute left-[10%] top-0 w-5" drop={40} />
+      <Lantern className="absolute right-[14%] top-0 w-4 opacity-80" drop={70} />
       <form onSubmit={submit} className="max-w-sm w-full mx-auto px-4 space-y-4">
         <div className="text-center space-y-3">
-          <Moon className="w-7 h-7 text-ramadan-gold mx-auto" aria-hidden="true" />
-          <h1 className="text-2xl font-serif font-bold text-ramadan-navy">{t('ramadan.unlock.title')}</h1>
-          <p className="text-sm text-charcoal">{t('ramadan.unlock.text')}</p>
+          <Crescent className="w-10 h-10 mx-auto" />
+          <p className="text-xs font-semibold uppercase tracking-[0.3em] text-ramadan-gold">{t('ramadan.greeting')}</p>
+          <h1 className="text-2xl font-serif font-bold">{t('ramadan.unlock.title')}</h1>
+          <p className="text-sm text-white/70">{t('ramadan.unlock.text')}</p>
         </div>
+        <div className="bg-white text-graphite rounded-2xl p-4 space-y-3 shadow-lg">
         <div>
           <label htmlFor="ramadan-password" className="pawtx-label">{t('ramadan.unlock.password')}</label>
           <input
@@ -460,9 +471,10 @@ const SharedPasswordForm: React.FC<{ onUnlocked: () => void }> = ({ onUnlocked }
           <Lock className="w-3.5 h-3.5" />
           {busy ? t('ramadan.unlock.opening') : t('ramadan.unlock.submit')}
         </button>
-        <p className="text-xs text-charcoal text-center">{t('ramadan.unlock.remembered')}</p>
+        </div>
+        <p className="text-xs text-white/60 text-center">{t('ramadan.unlock.remembered')}</p>
       </form>
-    </section>
+    </NightSky>
   );
 };
 
