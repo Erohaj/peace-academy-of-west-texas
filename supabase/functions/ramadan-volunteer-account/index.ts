@@ -34,6 +34,7 @@ interface Payload {
   login?: string;
   password?: string;
   fullName?: string;
+  phone?: string;
 }
 
 function toAuthEmail(login: string): string | null {
@@ -118,6 +119,20 @@ Deno.serve(async (req) => {
       // that leads to "no access".
       console.error('[PAWTX] Ramadan account created but not added to the access list', accessError);
       return errorResponse('The account was created, but adding it to the access list failed. Add it there by hand.', 500);
+    }
+
+    // The name and phone the admin typed, on the profile the volunteer sees
+    // and can correct themselves. handle_new_user() has already written the
+    // name from the metadata; this sets it again in case that trigger is an
+    // older one, and adds the phone, which the trigger never reads.
+    const phone = (payload.phone ?? '').trim().slice(0, 40);
+    const { error: profileError } = await service
+      .from('profiles')
+      .update({ full_name: fullName, phone: phone || null })
+      .eq('id', created.user.id);
+    if (profileError) {
+      // Not worth failing the whole account over: the volunteer can add it.
+      console.error('[PAWTX] Ramadan account profile not updated', profileError);
     }
 
     return jsonResponse({ ok: true, email, userId: created.user.id });

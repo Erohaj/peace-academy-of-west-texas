@@ -548,6 +548,16 @@ const resources = {
           noAccount: "No login yet? Ask PAWTX for one."
         },
         signOut: "Sign out",
+        details: {
+          heading: "My name and phone",
+          hint: "PAWTX sees these on your reservations.",
+          needName: "Please write your name, so PAWTX knows who reserved.",
+          name: "Your name",
+          phone: "Phone",
+          save: "Save",
+          saved: "Saved.",
+          error: "Could not save. Please try again."
+        },
         password: {
           heading: "Change my password",
           new: "New password",
@@ -1110,6 +1120,16 @@ const resources = {
           noAccount: "¿Aún no tienes usuario? Pídelo a PAWTX."
         },
         signOut: "Cerrar sesión",
+        details: {
+          heading: "Mi nombre y teléfono",
+          hint: "PAWTX los ve en tus reservas.",
+          needName: "Escribe tu nombre, para que PAWTX sepa quién reservó.",
+          name: "Tu nombre",
+          phone: "Teléfono",
+          save: "Guardar",
+          saved: "Guardado.",
+          error: "No se pudo guardar. Inténtalo de nuevo."
+        },
         password: {
           heading: "Cambiar mi contraseña",
           new: "Nueva contraseña",

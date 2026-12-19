@@ -269,8 +269,8 @@ async function callAccountFunction(body: Record<string, string>): Promise<{ emai
   return data as { email: string };
 }
 
-export function createVolunteerAccount(fullName: string, login: string, password: string) {
-  return callAccountFunction({ action: 'create', fullName, login, password });
+export function createVolunteerAccount(fullName: string, login: string, password: string, phone = '') {
+  return callAccountFunction({ action: 'create', fullName, login, password, phone });
 }
 
 export function setVolunteerPassword(login: string, password: string) {

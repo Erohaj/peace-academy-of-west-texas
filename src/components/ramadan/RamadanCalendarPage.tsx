@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { CalendarDays, CheckCircle2, Info, KeyRound, Lock, LogOut, Moon, RefreshCw, Star, Users } from 'lucide-react';
+import { CalendarDays, CheckCircle2, Info, KeyRound, Lock, LogOut, Moon, RefreshCw, Star, UserRound, Users } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import { reportError } from '../../lib/api/errors';
 import {
@@ -350,6 +350,11 @@ export const RamadanCalendarPage: React.FC = () => {
         </div>
 
         <aside className="lg:col-span-4 space-y-6">
+          {/* Where a volunteer writes (or corrects) their own name and phone.
+              The admin who made the login typed them first; this is what PAWTX
+              sees next to every reservation. Opened by itself when empty. */}
+          <MyDetails />
+
           {/* My reservations */}
           <div className="bg-white rounded-2xl border border-warm-taupe shadow-sm p-5">
             <h2 className="text-base font-serif font-bold flex items-center gap-2">
@@ -589,6 +594,84 @@ const PasswordSignIn: React.FC = () => {
         <p className="text-xs text-charcoal text-center">{t('ramadan.signIn.noAccount')}</p>
       </form>
     </section>
+  );
+};
+
+const MyDetails: React.FC = () => {
+  const { t } = useTranslation();
+  const { volunteer, saveProfile, raw } = useAppStore();
+  // Read from the row, not the view model: the view model falls back to the
+  // login address when there is no name, which would hide that it is missing.
+  const storedName = raw.profile?.full_name ?? '';
+  const missing = !storedName.trim();
+  const [open, setOpen] = useState(missing);
+  const [name, setName] = useState(storedName);
+  const [phone, setPhone] = useState(volunteer?.phone ?? '');
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
+
+  useEffect(() => {
+    setName(storedName);
+    setPhone(volunteer?.phone ?? '');
+    if (!storedName.trim()) setOpen(true);
+  }, [storedName, volunteer?.phone]);
+
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!name.trim()) return setNote({ ok: false, text: t('ramadan.details.needName') });
+    setBusy(true);
+    const result = await saveProfile({ fullName: name, phone });
+    setBusy(false);
+    setNote(result.ok ? { ok: true, text: t('ramadan.details.saved') } : { ok: false, text: t('ramadan.details.error') });
+  };
+
+  return (
+    <div
+      className={`rounded-2xl border shadow-sm p-5 ${
+        missing ? 'bg-ramadan-gold-soft border-ramadan-gold' : 'bg-white border-warm-taupe'
+      }`}
+    >
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        className="w-full text-left text-base font-serif font-bold flex items-center gap-2 cursor-pointer"
+      >
+        <UserRound className="w-5 h-5 text-ramadan-navy" />
+        {t('ramadan.details.heading')}
+      </button>
+      {!open && !missing && (
+        <p className="text-sm mt-1">
+          {storedName}
+          {volunteer?.phone ? ` · ${volunteer.phone}` : ''}
+        </p>
+      )}
+      {open && (
+        <form onSubmit={save} className="mt-3 space-y-3">
+          <p className="text-xs text-charcoal">{missing ? t('ramadan.details.needName') : t('ramadan.details.hint')}</p>
+          <div>
+            <label htmlFor="ramadan-my-name" className="pawtx-label">{t('ramadan.details.name')}</label>
+            <input id="ramadan-my-name" className="pawtx-field" autoComplete="name" maxLength={120} value={name} onChange={(e) => setName(e.target.value)} />
+          </div>
+          <div>
+            <label htmlFor="ramadan-my-phone" className="pawtx-label">{t('ramadan.details.phone')}</label>
+            <input id="ramadan-my-phone" type="tel" className="pawtx-field" autoComplete="tel" maxLength={40} value={phone} onChange={(e) => setPhone(e.target.value)} />
+          </div>
+          {note && (
+            <p role={note.ok ? 'status' : 'alert'} className={`text-sm ${note.ok ? 'text-ramadan-green' : 'text-red-700'}`}>
+              {note.text}
+            </p>
+          )}
+          <button
+            type="submit"
+            disabled={busy}
+            className="bg-ramadan-navy hover:bg-ramadan-navy-deep text-white px-5 py-2 rounded-full text-xs font-bold uppercase tracking-widest cursor-pointer disabled:opacity-60"
+          >
+            {t('ramadan.details.save')}
+          </button>
+        </form>
+      )}
+    </div>
   );
 };
 

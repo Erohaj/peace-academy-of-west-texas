@@ -754,7 +754,7 @@ const AccessTab: React.FC<{ run: Run }> = ({ run }) => {
   const [email, setEmail] = useState('');
   const [note, setNote] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const [account, setAccount] = useState({ fullName: '', login: '', password: '' });
+  const [account, setAccount] = useState({ fullName: '', phone: '', login: '', password: '' });
   const [created, setCreated] = useState<{ login: string; password: string } | null>(null);
   const [passwordFor, setPasswordFor] = useState<string | null>(null);
   const [newPassword, setNewPassword] = useState('');
@@ -799,12 +799,12 @@ const AccessTab: React.FC<{ run: Run }> = ({ run }) => {
     setCreated(null);
     const login = account.login.trim().toLowerCase();
     const ok = await run(
-      () => createVolunteerAccount(account.fullName.trim(), login, account.password).then(() => undefined),
+      () => createVolunteerAccount(account.fullName.trim(), login, account.password, account.phone.trim()).then(() => undefined),
       `Account made for ${account.fullName.trim()}. Give them the login and password below.`
     );
     if (ok) {
       setCreated({ login, password: account.password });
-      setAccount({ fullName: '', login: '', password: '' });
+      setAccount({ fullName: '', phone: '', login: '', password: '' });
     }
     await load();
   };
@@ -828,11 +828,14 @@ const AccessTab: React.FC<{ run: Run }> = ({ run }) => {
         <h3 className="font-bold text-sm flex items-center gap-2"><KeyRound className="w-4 h-4" /> Make a volunteer login</h3>
         <p className="text-xs text-charcoal">
           Volunteers sign in to the calendar with a login and password. Nothing is emailed: you give them these
-          yourself. The login can be a simple username (letters, digits, dots, dashes) or their email address.
+          yourself. The login can be a simple username (letters, digits, dots, dashes) or their email address. The
+          name and phone are what you see on their reservations; the volunteer can correct both after signing in.
         </p>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <input required className="pawtx-field" placeholder="Full name" maxLength={120} value={account.fullName}
             onChange={(e) => setAccount({ ...account, fullName: e.target.value })} />
+          <input type="tel" className="pawtx-field" placeholder="Phone (optional)" maxLength={40} value={account.phone}
+            onChange={(e) => setAccount({ ...account, phone: e.target.value })} />
           <input required className="pawtx-field" placeholder="Login, e.g. aisha.k" autoCapitalize="none" spellCheck={false}
             value={account.login} onChange={(e) => setAccount({ ...account, login: e.target.value })} />
           <div className="flex gap-2">
