@@ -5,7 +5,8 @@ import {
   DayInfo,
   formatIsoDate,
   formatMonthTitle,
-  monthGrid
+  monthGrid,
+  SlotHolders
 } from '../../lib/ramadan';
 
 interface RamadanMonthProps {
@@ -16,6 +17,8 @@ interface RamadanMonthProps {
   onPrev: () => void;
   onNext: () => void;
   onSelect: (day: DayInfo) => void;
+  /** Admins only: who holds which slot, shown on the squares. */
+  holders?: SlotHolders;
 }
 
 const WEEKDAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const;
@@ -50,7 +53,8 @@ export const RamadanMonth: React.FC<RamadanMonthProps> = ({
   getDay,
   onPrev,
   onNext,
-  onSelect
+  onSelect,
+  holders
 }) => {
   const { t } = useTranslation();
   const weeks = monthGrid(year, month);
@@ -99,7 +103,7 @@ export const RamadanMonth: React.FC<RamadanMonthProps> = ({
               const day = getDay(iso);
               return (
                 <div role="gridcell" key={iso}>
-                  <DayCell day={day} language={language} onSelect={onSelect} />
+                  <DayCell day={day} language={language} onSelect={onSelect} holders={holders?.get(iso)} />
                 </div>
               );
             })}
@@ -110,11 +114,12 @@ export const RamadanMonth: React.FC<RamadanMonthProps> = ({
   );
 };
 
-const DayCell: React.FC<{ day: DayInfo; language: 'en' | 'es'; onSelect: (d: DayInfo) => void }> = ({
-  day,
-  language,
-  onSelect
-}) => {
+const DayCell: React.FC<{
+  day: DayInfo;
+  language: 'en' | 'es';
+  onSelect: (d: DayInfo) => void;
+  holders?: Map<number, { name: string; guests: number }>;
+}> = ({ day, language, onSelect, holders }) => {
   const { t } = useTranslation();
   const dateLabel = formatIsoDate(day.iso, language, { month: 'short', day: 'numeric' });
   const longLabel = formatIsoDate(day.iso, language, { weekday: 'long', month: 'long', day: 'numeric' });
@@ -207,7 +212,9 @@ const DayCell: React.FC<{ day: DayInfo; language: 'en' | 'es'; onSelect: (d: Day
                   s.state === 'mine'
                     ? 'text-ramadan-mine font-bold'
                     : s.state === 'taken'
-                      ? 'text-gray-400 line-through'
+                      ? holders?.get(s.slot)
+                        ? 'text-gray-700'
+                        : 'text-gray-400 line-through'
                       : 'text-ramadan-green'
                 }`}
               >
@@ -220,7 +227,16 @@ const DayCell: React.FC<{ day: DayInfo; language: 'en' | 'es'; onSelect: (d: Day
                         : 'border border-ramadan-green'
                   }`}
                 />
-                {t('ramadan.slotLabel', { n: s.slot })} · {s.guests}
+                {holders?.get(s.slot) ? (
+                  // An admin sees who holds it, first name only to fit.
+                  <span className="truncate">
+                    {s.slot}: {holders.get(s.slot)!.name.split(' ')[0]} ({holders.get(s.slot)!.guests})
+                  </span>
+                ) : (
+                  <>
+                    {t('ramadan.slotLabel', { n: s.slot })} · {s.guests}
+                  </>
+                )}
               </span>
             ))}
             {day.slots.length > 3 && <span className="text-[10px] text-charcoal">+{day.slots.length - 3}</span>}

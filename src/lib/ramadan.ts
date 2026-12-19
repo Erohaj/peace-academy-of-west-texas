@@ -69,6 +69,20 @@ export interface RamadanData {
 
 export type SlotState = 'available' | 'taken' | 'mine';
 
+/**
+ * Who holds a slot. Only ever filled in for an admin: RLS returns other
+ * people's reservations to admins alone, so for a volunteer this stays empty
+ * and the calendar can only say "reserved".
+ */
+export interface SlotHolder {
+  name: string;
+  login: string;
+  guests: number;
+}
+
+/** day -> slot -> holder */
+export type SlotHolders = Map<string, Map<number, SlotHolder>>;
+
 export interface DaySlot {
   slot: number;
   /** The most guests this slot may have. The volunteer picks up to this. */

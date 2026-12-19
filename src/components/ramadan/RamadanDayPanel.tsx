@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { CheckCircle2, Loader2, UserCheck, Users, X } from 'lucide-react';
 import { ModalShell } from '../ModalShell';
 import { GuestCountPicker } from './GuestCountPicker';
-import { canCancel, cancelDeadline, DayInfo, formatIsoDate, RamadanSettings } from '../../lib/ramadan';
+import { canCancel, cancelDeadline, DayInfo, formatIsoDate, RamadanSettings, SlotHolder } from '../../lib/ramadan';
 
 interface RamadanDayPanelProps {
   day: DayInfo | null;
@@ -13,6 +13,8 @@ interface RamadanDayPanelProps {
   /** How many guests the volunteer said they will invite (step 1). */
   guestCount: number;
   onGuestCountChange: (n: number) => void;
+  /** Admins only: who holds each slot of this day. */
+  holders?: Map<number, SlotHolder>;
   message: { kind: 'success' | 'error'; text: string } | null;
   onReserve: (slot: number) => void;
   onCancel: (reservationId: string) => void;
@@ -31,6 +33,7 @@ export const RamadanDayPanel: React.FC<RamadanDayPanelProps> = ({
   busy,
   guestCount,
   onGuestCountChange,
+  holders,
   message,
   onReserve,
   onCancel,
@@ -120,11 +123,19 @@ export const RamadanDayPanel: React.FC<RamadanDayPanelProps> = ({
             >
               <div>
                 <div className="font-bold text-sm text-graphite">{t('ramadan.slotLabel', { n: s.slot })}</div>
+                {holders?.get(s.slot) && (
+                  <div className="text-xs font-bold text-ramadan-navy mt-0.5">
+                    {holders.get(s.slot)!.name}
+                    <span className="font-normal text-charcoal"> · {holders.get(s.slot)!.login}</span>
+                  </div>
+                )}
                 <div className="text-xs text-charcoal flex items-center gap-1 mt-0.5">
                   <Users className="w-3.5 h-3.5" />
                   {s.state === 'mine' && mine
                     ? t('ramadan.guests', { count: mine.guests })
-                    : t('ramadan.upTo', { count: s.guests })}
+                    : holders?.get(s.slot)
+                      ? `${t('ramadan.guests', { count: holders.get(s.slot)!.guests })} / ${s.guests}`
+                      : t('ramadan.upTo', { count: s.guests })}
                 </div>
               </div>
               {s.state === 'mine' ? (

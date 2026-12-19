@@ -281,7 +281,7 @@ const OverviewTab: React.FC<{ data: RamadanData; reservations: AdminRamadanReser
                     {r.guests}
                     {capacity ? <span className="text-xs text-charcoal"> / {capacity}</span> : null}
                   </td>
-                  <td className="px-4 py-3">{r.fullName || '—'}</td>
+                  <td className="px-4 py-3 font-bold">{r.fullName || (r.email ? emailToLogin(r.email) : '—')}</td>
                   <td className="px-4 py-3 text-xs">
                     {r.email && <div>{emailToLogin(r.email)}</div>}
                     {r.phone && <div className="text-charcoal">{r.phone}</div>}
@@ -512,9 +512,9 @@ const DaysTab: React.FC<{ data: RamadanData; reservations: AdminRamadanReservati
 }) => {
   const [editing, setEditing] = useState<RamadanDayOverride | null>(null);
   const index = useMemo(() => indexRamadanData({ ...data, taken: [], myReservations: [] }), [data]);
-  const countByDay = useMemo(() => {
-    const m = new Map<string, number>();
-    for (const r of reservations) m.set(r.day, (m.get(r.day) ?? 0) + 1);
+  const byDay = useMemo(() => {
+    const m = new Map<string, AdminRamadanReservation[]>();
+    for (const r of reservations) m.set(r.day, [...(m.get(r.day) ?? []), r]);
     return m;
   }, [reservations]);
 
@@ -569,7 +569,14 @@ const DaysTab: React.FC<{ data: RamadanData; reservations: AdminRamadanReservati
                       <span className="text-ramadan-green">Open</span>
                     )}
                   </td>
-                  <td className="px-4 py-2">{countByDay.get(iso) ?? 0} / {layout.length}</td>
+                  <td className="px-4 py-2 text-xs">
+                    <div className="font-bold">{byDay.get(iso)?.length ?? 0} / {layout.length}</div>
+                    {(byDay.get(iso) ?? []).map((r) => (
+                      <div key={r.id} className="text-charcoal whitespace-nowrap">
+                        Slot {r.slot}: {r.fullName || (r.email ? emailToLogin(r.email) : '—')} ({r.guests})
+                      </div>
+                    ))}
+                  </td>
                   <td className="px-4 py-2 text-right">
                     <button type="button" onClick={() => (isEditing ? setEditing(null) : startEdit(iso))} className="text-xs font-bold text-ramadan-navy hover:underline cursor-pointer flex items-center gap-1 ml-auto">
                       <Pencil className="w-3.5 h-3.5" />

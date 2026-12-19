@@ -6,6 +6,7 @@ import { reportError } from '../../lib/api/errors';
 import {
   cancelRamadanReservation,
   changeMyPassword,
+  fetchAllRamadanReservations,
   fetchRamadanData,
   hasRamadanAccess,
   reserveRamadanSlot,
@@ -18,8 +19,10 @@ import {
   formatIsoDate,
   indexRamadanData,
   monthOf,
+  emailToLogin,
   RamadanData,
   ramadanDays,
+  SlotHolders,
   ramadanLength,
   todayIso
 } from '../../lib/ramadan';
@@ -49,6 +52,10 @@ export const RamadanCalendarPage: React.FC = () => {
   // Step 1: how many guests the volunteer will invite. Carried into every
   // reservation they make until they change it.
   const [guestCount, setGuestCount] = useState(5);
+  // Admins see who holds each slot. RLS gives other people's reservations to
+  // admins alone, so a volunteer's browser never has the names to show.
+  const [holders, setHolders] = useState<SlotHolders | undefined>(undefined);
+  const isAdmin = volunteer?.role === 'admin';
   const [message, setMessage] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
 
   const userId = volunteer?.id ?? null;
@@ -73,6 +80,20 @@ export const RamadanCalendarPage: React.FC = () => {
           return;
         }
         setData(next);
+        if (isAdmin) {
+          const all = await fetchAllRamadanReservations();
+          const map: SlotHolders = new Map();
+          for (const r of all) {
+            const day = map.get(r.day) ?? new Map();
+            day.set(r.slot, {
+              name: r.fullName || (r.email ? emailToLogin(r.email) : '—'),
+              login: r.email ? emailToLogin(r.email) : '',
+              guests: r.guests
+            });
+            map.set(r.day, day);
+          }
+          setHolders(map);
+        }
         setGate('ready');
         if (initial) {
           // Open on the month the volunteer most likely wants: this month if
@@ -89,7 +110,7 @@ export const RamadanCalendarPage: React.FC = () => {
         if (initial) setGate('error');
       }
     },
-    [userId]
+    [userId, isAdmin]
   );
 
   useEffect(() => {
@@ -269,6 +290,7 @@ export const RamadanCalendarPage: React.FC = () => {
             onPrev={() => shiftMonth(-1)}
             onNext={() => shiftMonth(1)}
             onSelect={openDay}
+            holders={holders}
           />
 
           <Legend />
@@ -420,6 +442,7 @@ export const RamadanCalendarPage: React.FC = () => {
         language={language}
         busy={busy}
         guestCount={guestCount}
+        holders={selected ? holders?.get(selected) : undefined}
         onGuestCountChange={(n) => setGuestCount(Math.min(n, maxGuests))}
         message={message}
         onReserve={(slot) => void reserve(slot)}
