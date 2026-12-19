@@ -23,29 +23,6 @@ interface RamadanMonthProps {
 
 const WEEKDAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const;
 
-/**
- * Square colours, one per status. The Ramadan green is the base of every
- * fasting day; the others say why a fasting day is not simply open.
- */
-function cellClass(day: DayInfo): string {
-  if (day.isEid) return 'bg-ramadan-gold-soft border-ramadan-gold/60';
-  switch (day.status) {
-    case 'event':
-      return 'bg-violet-50 border-violet-200';
-    case 'unavailable':
-    case 'past':
-      return 'bg-gray-100 border-gray-200 text-gray-500';
-    case 'full':
-      return 'bg-gray-100 border-gray-300';
-    case 'mine':
-      return 'bg-blue-50 border-ramadan-mine/50';
-    case 'available':
-      return 'bg-ramadan-green-soft border-ramadan-green/25 hover:border-ramadan-green hover:shadow-md';
-    default:
-      return day.isFirstNight ? 'bg-ramadan-navy/5 border-warm-taupe' : 'bg-white border-warm-taupe';
-  }
-}
-
 export const RamadanMonth: React.FC<RamadanMonthProps> = ({
   year,
   month,
@@ -60,24 +37,24 @@ export const RamadanMonth: React.FC<RamadanMonthProps> = ({
   const weeks = monthGrid(year, month);
 
   return (
-    <div className="bg-white rounded-2xl border border-warm-taupe shadow-sm overflow-hidden">
-      <div className="bg-ramadan-navy text-white px-3 sm:px-5 py-3 flex items-center justify-between gap-2">
+    <div className="bg-white rounded-2xl border border-warm-taupe overflow-hidden">
+      <div className="px-3 sm:px-5 pt-4 pb-2 flex items-center justify-between gap-2">
         <button
           type="button"
           onClick={onPrev}
           aria-label={t('ramadan.prevMonth')}
-          className="w-10 h-10 rounded-full border border-white/30 hover:bg-white/10 flex items-center justify-center cursor-pointer"
+          className="w-10 h-10 rounded-full hover:bg-porcelain text-ramadan-navy flex items-center justify-center cursor-pointer"
         >
           <ChevronLeft className="w-5 h-5" />
         </button>
-        <h2 className="text-lg sm:text-2xl font-serif font-bold" aria-live="polite">
+        <h2 className="text-lg sm:text-xl font-serif font-bold text-ramadan-navy" aria-live="polite">
           {formatMonthTitle(year, month, language)}
         </h2>
         <button
           type="button"
           onClick={onNext}
           aria-label={t('ramadan.nextMonth')}
-          className="w-10 h-10 rounded-full border border-white/30 hover:bg-white/10 flex items-center justify-center cursor-pointer"
+          className="w-10 h-10 rounded-full hover:bg-porcelain text-ramadan-navy flex items-center justify-center cursor-pointer"
         >
           <ChevronRight className="w-5 h-5" />
         </button>
@@ -99,7 +76,7 @@ export const RamadanMonth: React.FC<RamadanMonthProps> = ({
         {weeks.map((week, wi) => (
           <div role="row" key={wi} className="grid grid-cols-7 gap-1 sm:gap-1.5 mb-1 sm:mb-1.5">
             {week.map((iso, di) => {
-              if (!iso) return <div role="gridcell" key={di} className="min-h-[72px] sm:min-h-[118px]" />;
+              if (!iso) return <div role="gridcell" key={di} className="min-h-[60px] sm:min-h-[84px]" />;
               const day = getDay(iso);
               return (
                 <div role="gridcell" key={iso}>
@@ -121,11 +98,10 @@ const DayCell: React.FC<{
   holders?: Map<number, { name: string; guests: number }>;
 }> = ({ day, language, onSelect, holders }) => {
   const { t } = useTranslation();
-  const dateLabel = formatIsoDate(day.iso, language, { month: 'short', day: 'numeric' });
   const longLabel = formatIsoDate(day.iso, language, { weekday: 'long', month: 'long', day: 'numeric' });
 
   // What a screen reader hears for the square, since the visible text is
-  // split into small pieces.
+  // only a number and a few dots.
   const statusText =
     day.status === 'event'
       ? `${t('ramadan.status.event')}: ${day.events.map((e) => e.title).join(', ')}`
@@ -150,119 +126,78 @@ const DayCell: React.FC<{
     .filter(Boolean)
     .join(', ');
 
+  const muted = day.status === 'past' || day.status === 'unavailable';
+  const slotDot = (state: string) =>
+    state === 'mine' ? 'bg-ramadan-mine' : state === 'taken' ? 'bg-gray-300' : 'border border-ramadan-green bg-white';
+
   const content = (
     <>
-      {/* Ramadan day above the calendar date, as asked: "Day 1", then "Feb 8". */}
-      {day.ramadanDay !== null ? (
-        <span className="inline-flex self-start items-center rounded-full bg-ramadan-green text-white text-[9px] sm:text-[11px] font-bold px-1.5 sm:px-2 py-0.5 leading-tight">
-          <span className="hidden sm:inline">{t('ramadan.dayLabel', { n: day.ramadanDay })}</span>
-          <span className="sm:hidden">{day.ramadanDay}</span>
-        </span>
-      ) : (
-        <span className="h-[15px] sm:h-[19px]" aria-hidden="true" />
-      )}
+      {/* The Ramadan day sits above the calendar date. */}
+      <span className="h-3.5 sm:h-4 text-[9px] sm:text-[10px] font-bold uppercase tracking-wide leading-none text-ramadan-green">
+        {day.ramadanDay !== null && (
+          <>
+            <span className="hidden sm:inline">{t('ramadan.dayLabel', { n: day.ramadanDay })}</span>
+            <span className="sm:hidden">{day.ramadanDay}</span>
+          </>
+        )}
+        {day.isEid && <Star className="w-3 h-3 text-ramadan-gold inline" aria-hidden="true" />}
+        {day.isFirstNight && <Moon className="w-3 h-3 text-ramadan-gold inline" aria-hidden="true" />}
+      </span>
       <span
-        className={`mt-0.5 font-bold leading-tight ${day.isToday ? 'text-terracotta' : 'text-graphite'} ${
-          day.status === 'past' || day.status === 'unavailable' ? 'text-gray-500' : ''
+        className={`text-base sm:text-lg font-semibold leading-tight ${
+          day.isToday ? 'text-terracotta' : muted ? 'text-gray-400' : 'text-graphite'
         }`}
       >
-        <span className="hidden sm:inline text-sm">{dateLabel}</span>
-        <span className="sm:hidden text-sm">{day.dayOfMonth}</span>
+        {day.dayOfMonth}
       </span>
 
-      {day.isFirstNight && (
-        <span className="mt-1 flex items-center gap-1 text-[10px] sm:text-xs font-semibold text-ramadan-navy">
-          <Moon className="w-3 h-3 text-ramadan-gold shrink-0" />
-          <span className="hidden sm:inline">{t('ramadan.firstNight')}</span>
-        </span>
-      )}
-
-      {day.isEid && (
-        <span className="mt-1 flex items-center gap-1 text-[10px] sm:text-xs font-bold text-ramadan-navy">
-          <Star className="w-3 h-3 text-ramadan-gold shrink-0" />
-          <span className="hidden sm:inline">{t('ramadan.eid')}</span>
-        </span>
-      )}
-
       {day.status === 'event' &&
-        day.events.map((event) => (
-          <span
-            key={event.id}
-            className="mt-1 rounded-md px-1 sm:px-1.5 py-0.5 text-[9px] sm:text-[11px] font-bold text-white leading-tight line-clamp-2"
-            style={{ backgroundColor: event.color }}
-          >
-            {event.title}
+        day.events.slice(0, 1).map((event) => (
+          <span key={event.id} className="mt-auto flex items-center gap-1 min-w-0">
+            <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: event.color }} />
+            <span className="hidden sm:block text-[10px] font-semibold text-ramadan-event truncate">{event.title}</span>
           </span>
         ))}
 
-      {day.status === 'unavailable' && (
-        <span className="mt-1 text-[9px] sm:text-[11px] font-semibold text-gray-600 leading-tight line-clamp-2">
-          {day.note || t('ramadan.status.unavailable')}
-        </span>
+      {day.status === 'unavailable' && day.note && (
+        <span className="mt-auto hidden sm:block text-[10px] text-gray-400 truncate">{day.note}</span>
       )}
 
       {day.ramadanDay !== null && day.status !== 'event' && day.status !== 'unavailable' && (
-        <>
-          {/* Slot lines on wide screens, dots on a phone. */}
-          <span className="hidden md:flex flex-col gap-0.5 mt-1">
-            {day.slots.slice(0, 3).map((s) => (
-              <span
-                key={s.slot}
-                className={`flex items-center gap-1 text-[10px] leading-tight ${
-                  s.state === 'mine'
-                    ? 'text-ramadan-mine font-bold'
-                    : s.state === 'taken'
-                      ? holders?.get(s.slot)
-                        ? 'text-gray-700'
-                        : 'text-gray-400 line-through'
-                      : 'text-ramadan-green'
-                }`}
-              >
-                <span
-                  className={`w-2 h-2 rounded-full shrink-0 ${
-                    s.state === 'mine'
-                      ? 'bg-ramadan-mine'
-                      : s.state === 'taken'
-                        ? 'bg-gray-400'
-                        : 'border border-ramadan-green'
-                  }`}
-                />
-                {holders?.get(s.slot) ? (
-                  // An admin sees who holds it, first name only to fit.
-                  <span className="truncate">
-                    {s.slot}: {holders.get(s.slot)!.name.split(' ')[0]} ({holders.get(s.slot)!.guests})
+        <span className="mt-auto flex flex-col gap-0.5">
+          {holders && (
+            // Admins see who holds each slot, first name only to fit.
+            <span className="hidden md:flex flex-col">
+              {day.slots.map((s) =>
+                holders.get(s.slot) ? (
+                  <span key={s.slot} className="text-[10px] leading-tight text-ramadan-navy truncate">
+                    {holders.get(s.slot)!.name.split(' ')[0]} ({holders.get(s.slot)!.guests})
                   </span>
-                ) : (
-                  <>
-                    {t('ramadan.slotLabel', { n: s.slot })} · {s.guests}
-                  </>
-                )}
-              </span>
-            ))}
-            {day.slots.length > 3 && <span className="text-[10px] text-charcoal">+{day.slots.length - 3}</span>}
-          </span>
-          <span className="md:hidden flex gap-0.5 mt-1 flex-wrap">
-            {day.slots.map((s) => (
-              <span
-                key={s.slot}
-                className={`w-2 h-2 rounded-full ${
-                  s.state === 'mine' ? 'bg-ramadan-mine' : s.state === 'taken' ? 'bg-gray-400' : 'border border-ramadan-green'
-                }`}
-              />
-            ))}
-          </span>
-          {day.status === 'full' && (
-            <span className="mt-auto pt-1 text-[9px] sm:text-[11px] font-black tracking-wider text-gray-600">
-              {t('ramadan.status.full')}
+                ) : null
+              )}
             </span>
           )}
-        </>
+          <span className="flex gap-1 flex-wrap">
+            {day.slots.map((s) => (
+              <span key={s.slot} className={`w-2 h-2 rounded-full ${slotDot(s.state)}`} />
+            ))}
+          </span>
+        </span>
       )}
     </>
   );
 
-  const base = `w-full min-h-[72px] sm:min-h-[118px] h-full rounded-lg sm:rounded-xl border p-1 sm:p-2 flex flex-col text-left transition-all ${cellClass(day)} ${
-    day.isToday ? 'ring-2 ring-terracotta/60' : ''
+  const tone = day.isEid
+    ? 'bg-ramadan-gold-soft'
+    : day.status === 'available'
+      ? 'bg-ramadan-green-soft/60 hover:bg-ramadan-green-soft'
+      : day.status === 'mine'
+        ? 'bg-blue-50'
+        : day.status === 'event'
+          ? 'bg-violet-50'
+          : '';
+  const base = `w-full min-h-[60px] sm:min-h-[84px] h-full rounded-lg sm:rounded-xl p-1.5 sm:p-2 flex flex-col text-left transition-colors ${tone} ${
+    day.isToday ? 'ring-1 ring-terracotta/60' : ''
   }`;
 
   if (!day.selectable) {

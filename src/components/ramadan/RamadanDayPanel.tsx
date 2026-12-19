@@ -1,6 +1,6 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
-import { CheckCircle2, Loader2, UserCheck, Users, X } from 'lucide-react';
+import { CheckCircle2, Loader2, X } from 'lucide-react';
 import { ModalShell } from '../ModalShell';
 import { GuestCountPicker } from './GuestCountPicker';
 import { canCancel, cancelDeadline, DayInfo, formatIsoDate, RamadanSettings, SlotHolder } from '../../lib/ramadan';
@@ -12,6 +12,7 @@ interface RamadanDayPanelProps {
   busy: boolean;
   /** How many guests the volunteer said they will invite (step 1). */
   guestCount: number;
+  maxGuests: number;
   onGuestCountChange: (n: number) => void;
   /** The name (and phone) the reservation goes under, typed here. */
   name: string;
@@ -26,9 +27,9 @@ interface RamadanDayPanelProps {
 }
 
 /**
- * One evening: its slots, how many guests each is for, and what this
- * volunteer can do about it. The buttons are offers, not checks — whatever
- * the panel shows, reserve_ramadan_slot() decides.
+ * One evening: who you are, how many guests, and a Reserve button on each
+ * free slot. The buttons are offers, not checks — whatever the panel shows,
+ * reserve_ramadan_slot() decides.
  */
 export const RamadanDayPanel: React.FC<RamadanDayPanelProps> = ({
   day,
@@ -36,6 +37,7 @@ export const RamadanDayPanel: React.FC<RamadanDayPanelProps> = ({
   language,
   busy,
   guestCount,
+  maxGuests,
   onGuestCountChange,
   name,
   phone,
@@ -56,8 +58,8 @@ export const RamadanDayPanel: React.FC<RamadanDayPanelProps> = ({
   const deadlineLabel = deadline
     ? new Intl.DateTimeFormat(language === 'es' ? 'es-US' : 'en-US', {
         timeZone: 'America/Chicago',
-        weekday: 'long',
-        month: 'long',
+        weekday: 'short',
+        month: 'short',
         day: 'numeric',
         hour: 'numeric',
         minute: '2-digit'
@@ -72,35 +74,32 @@ export const RamadanDayPanel: React.FC<RamadanDayPanelProps> = ({
       closeOnBackdrop={!busy}
       panelClassName="max-w-md w-full max-h-[90vh] overflow-y-auto"
     >
-      <div className="bg-ramadan-navy text-white rounded-t-[28px] px-6 pt-5 pb-4 relative">
+      <div className="px-6 pt-6 pb-2 relative">
         <button
           type="button"
           onClick={onClose}
           disabled={busy}
           aria-label={t('ramadan.panel.close')}
-          className="absolute top-4 right-4 w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center cursor-pointer disabled:opacity-50"
+          className="absolute top-4 right-4 w-9 h-9 rounded-full hover:bg-porcelain flex items-center justify-center cursor-pointer disabled:opacity-50 text-charcoal"
         >
           <X className="w-5 h-5" />
         </button>
         {day.ramadanDay !== null && (
-          <span className="inline-block rounded-full bg-ramadan-gold text-ramadan-navy text-xs font-bold px-3 py-1">
+          <div className="text-xs font-bold uppercase tracking-wider text-ramadan-green">
             {t('ramadan.dayLabel', { n: day.ramadanDay })}
-          </span>
+          </div>
         )}
-        <h2 id={headingId} className="text-xl font-serif font-bold mt-2 pr-8">
-          {formatIsoDate(day.iso, language, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}
+        <h2 id={headingId} className="text-2xl font-serif font-bold text-ramadan-navy mt-1 pr-8">
+          {formatIsoDate(day.iso, language, { weekday: 'long', month: 'long', day: 'numeric' })}
         </h2>
-        <p className="text-xs text-white/70 mt-1">{t('ramadan.slotsFree', { count: day.freeSlots })}</p>
       </div>
 
-      <div className="p-6 space-y-4">
+      <div className="px-6 pb-6 pt-3 space-y-4">
         {message && (
           <div
             role={message.kind === 'error' ? 'alert' : 'status'}
             className={`rounded-xl px-4 py-3 text-sm flex gap-2 ${
-              message.kind === 'success'
-                ? 'bg-ramadan-green-soft text-ramadan-green border border-ramadan-green/30'
-                : 'bg-red-50 text-red-800 border border-red-200'
+              message.kind === 'success' ? 'bg-ramadan-green-soft text-ramadan-green' : 'bg-red-50 text-red-800'
             }`}
           >
             {message.kind === 'success' && <CheckCircle2 className="w-5 h-5 shrink-0" />}
@@ -108,125 +107,104 @@ export const RamadanDayPanel: React.FC<RamadanDayPanelProps> = ({
           </div>
         )}
 
-        {!mine && (
-          <div className="rounded-xl bg-porcelain border border-warm-taupe p-3 space-y-3">
-            <div>
-              <div className="text-xs font-bold text-charcoal mb-2">{t('ramadan.steps.guests')}</div>
-              <GuestCountPicker value={guestCount} onChange={onGuestCountChange} disabled={busy} />
+        {mine ? (
+          <div className="rounded-2xl bg-blue-50 p-4 space-y-2 text-sm">
+            <div className="font-bold text-ramadan-mine">
+              {t('ramadan.status.mine')} · {t('ramadan.slotLabel', { n: mine.slot })} · {t('ramadan.guests', { count: mine.guests })}
             </div>
+            <div className="text-xs text-charcoal">{mine.volunteerName}</div>
             <div>
-              <label htmlFor="ramadan-name" className="pawtx-label">{t('ramadan.details.name')}</label>
-              <input
-                id="ramadan-name"
-                className="pawtx-field"
-                autoComplete="name"
-                maxLength={120}
-                value={name}
-                disabled={busy}
-                onChange={(e) => onDetailsChange(e.target.value, phone)}
-              />
+              <div className="text-xs font-bold text-graphite">{t('ramadan.inviteHeading')}</div>
+              <p className="mt-0.5 whitespace-pre-line">
+                {mine.inviteNote || <span className="italic text-charcoal">{t('ramadan.invitePending')}</span>}
+              </p>
             </div>
-            <div>
-              <label htmlFor="ramadan-phone" className="pawtx-label">{t('ramadan.details.phone')}</label>
-              <input
-                id="ramadan-phone"
-                type="tel"
-                className="pawtx-field"
-                autoComplete="tel"
-                maxLength={40}
-                value={phone}
-                disabled={busy}
-                onChange={(e) => onDetailsChange(name, e.target.value)}
-              />
-            </div>
-            <p className="text-xs text-charcoal">{t('ramadan.details.hint')}</p>
-          </div>
-        )}
-
-        <h3 className="text-xs font-bold uppercase tracking-wider text-charcoal">{t('ramadan.panel.slotsHeading')}</h3>
-        <ul className="space-y-2">
-          {day.slots.map((s) => (
-            <li
-              key={s.slot}
-              className={`flex items-center justify-between gap-3 rounded-xl border px-4 py-3 ${
-                s.state === 'mine'
-                  ? 'border-ramadan-mine bg-blue-50'
-                  : s.state === 'taken'
-                    ? 'border-gray-200 bg-gray-50'
-                    : 'border-ramadan-green/30 bg-ramadan-green-soft'
-              }`}
-            >
-              <div>
-                <div className="font-bold text-sm text-graphite">{t('ramadan.slotLabel', { n: s.slot })}</div>
-                {holders?.get(s.slot) && (
-                  <div className="text-xs font-bold text-ramadan-navy mt-0.5">
-                    {holders.get(s.slot)!.name}
-                    {holders.get(s.slot)!.phone && (
-                      <span className="font-normal text-charcoal"> · {holders.get(s.slot)!.phone}</span>
-                    )}
-                  </div>
-                )}
-                <div className="text-xs text-charcoal flex items-center gap-1 mt-0.5">
-                  <Users className="w-3.5 h-3.5" />
-                  {s.state === 'mine' && mine
-                    ? t('ramadan.guests', { count: mine.guests })
-                    : holders?.get(s.slot)
-                      ? `${t('ramadan.guests', { count: holders.get(s.slot)!.guests })} / ${s.guests}`
-                      : t('ramadan.upTo', { count: s.guests })}
-                </div>
-              </div>
-              {s.state === 'mine' ? (
-                <span className="flex items-center gap-1 text-xs font-bold text-ramadan-mine">
-                  <UserCheck className="w-4 h-4" />
-                  {t('ramadan.status.mine')}
-                </span>
-              ) : s.state === 'taken' ? (
-                <span className="text-xs font-bold text-gray-500">{t('ramadan.status.taken')}</span>
-              ) : mine ? null : guestCount > s.guests ? (
-                <span className="text-xs font-semibold text-charcoal text-right">
-                  {t('ramadan.tooSmall', { count: guestCount })}
-                </span>
-              ) : (
+            <div className="pt-1 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs text-charcoal">
+                {cancellable ? t('ramadan.panel.cancelUntil', { when: deadlineLabel }) : t('ramadan.panel.cancelClosed')}
+              </span>
+              {cancellable && (
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={() => onReserve(s.slot)}
-                  className="bg-ramadan-green hover:bg-ramadan-green/90 text-white text-xs font-bold uppercase tracking-wider px-4 py-2 rounded-full cursor-pointer disabled:opacity-60 flex items-center gap-1.5"
+                  onClick={() => onCancel(mine.id)}
+                  className="text-xs font-bold text-red-700 hover:underline cursor-pointer disabled:opacity-60"
                 >
-                  {busy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                  {busy ? t('ramadan.panel.reserving') : t('ramadan.panel.reserve')}
+                  {busy ? t('ramadan.panel.cancelling') : t('ramadan.panel.cancel')}
                 </button>
               )}
-            </li>
-          ))}
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-sm font-bold">{t('ramadan.panel.guests')}</span>
+              <GuestCountPicker value={guestCount} onChange={onGuestCountChange} max={maxGuests} disabled={busy} />
+            </div>
+            <input
+              id="ramadan-name"
+              aria-label={t('ramadan.details.name')}
+              placeholder={t('ramadan.details.name')}
+              className="pawtx-field"
+              autoComplete="name"
+              maxLength={120}
+              value={name}
+              disabled={busy}
+              onChange={(e) => onDetailsChange(e.target.value, phone)}
+            />
+            <input
+              id="ramadan-phone"
+              type="tel"
+              aria-label={t('ramadan.details.phone')}
+              placeholder={t('ramadan.details.phone')}
+              className="pawtx-field"
+              autoComplete="tel"
+              maxLength={40}
+              value={phone}
+              disabled={busy}
+              onChange={(e) => onDetailsChange(name, e.target.value)}
+            />
+          </div>
+        )}
+
+        <ul className="divide-y divide-warm-taupe border-y border-warm-taupe">
+          {day.slots.map((s) => {
+            const holder = holders?.get(s.slot);
+            return (
+              <li key={s.slot} className="flex items-center justify-between gap-3 py-3">
+                <div className="min-w-0">
+                  <div className="text-sm font-bold">
+                    {t('ramadan.slotLabel', { n: s.slot })}
+                    <span className="font-normal text-charcoal"> · {t('ramadan.upTo', { count: s.guests })}</span>
+                  </div>
+                  {holder && (
+                    <div className="text-xs text-ramadan-navy mt-0.5 truncate">
+                      {holder.name} · {t('ramadan.guests', { count: holder.guests })}
+                      {holder.phone ? ` · ${holder.phone}` : ''}
+                    </div>
+                  )}
+                </div>
+                {s.state === 'mine' ? (
+                  <span className="text-xs font-bold text-ramadan-mine shrink-0">{t('ramadan.status.mine')}</span>
+                ) : s.state === 'taken' ? (
+                  <span className="text-xs font-bold text-gray-400 shrink-0">{t('ramadan.status.taken')}</span>
+                ) : mine ? null : guestCount > s.guests ? (
+                  <span className="text-xs text-charcoal shrink-0">{t('ramadan.tooSmall', { count: guestCount })}</span>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => onReserve(s.slot)}
+                    className="shrink-0 bg-ramadan-green hover:bg-ramadan-green/90 text-white text-xs font-bold px-5 py-2 rounded-full cursor-pointer disabled:opacity-60 flex items-center gap-1.5"
+                  >
+                    {busy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                    {busy ? t('ramadan.panel.reserving') : t('ramadan.panel.reserve')}
+                  </button>
+                )}
+              </li>
+            );
+          })}
         </ul>
-
-        {mine && (
-          <div className="rounded-xl bg-porcelain border border-warm-taupe p-4 space-y-3">
-            <p className="text-xs text-charcoal">
-              {cancellable ? t('ramadan.panel.cancelUntil', { when: deadlineLabel }) : t('ramadan.panel.cancelClosed')}
-            </p>
-            {cancellable && (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => onCancel(mine.id)}
-                className="text-xs font-bold uppercase tracking-wider text-red-700 border border-red-300 hover:bg-red-50 px-4 py-2 rounded-full cursor-pointer disabled:opacity-60"
-              >
-                {busy ? t('ramadan.panel.cancelling') : t('ramadan.panel.cancel')}
-              </button>
-            )}
-          </div>
-        )}
-
-        {mine && (
-          <div className="rounded-xl border border-ramadan-mine/30 bg-blue-50 p-4 text-sm">
-            <div className="font-bold text-ramadan-mine">{t('ramadan.inviteHeading')}</div>
-            <p className="mt-1 whitespace-pre-line">{mine.inviteNote || t('ramadan.invitePending')}</p>
-          </div>
-        )}
-
-        <p className="text-xs text-charcoal">{t('ramadan.rules.noGuestInfo')}</p>
       </div>
     </ModalShell>
   );

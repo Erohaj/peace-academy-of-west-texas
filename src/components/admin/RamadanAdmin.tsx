@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertCircle, BarChart3, CalendarDays, CheckCircle2, KeyRound, ListChecks, Pencil, Plus, Settings, ShieldCheck, Trash2 } from 'lucide-react';
+import { AlertCircle, CheckCircle2, KeyRound, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import { reportError } from '../../lib/api/errors';
 import {
@@ -110,25 +110,21 @@ export const RamadanAdmin: React.FC = () => {
     [load]
   );
 
-  const tabs: { id: Tab; label: string; icon: React.FC<{ className?: string }> }[] = [
-    { id: 'overview', label: 'Overview & reservations', icon: BarChart3 },
-    { id: 'season', label: 'Dates & slots', icon: Settings },
-    { id: 'days', label: 'Days', icon: CalendarDays },
-    { id: 'events', label: 'PAWTX events', icon: ListChecks },
-    { id: 'access', label: 'Shared password', icon: ShieldCheck }
+  const tabs: { id: Tab; label: string }[] = [
+    { id: 'overview', label: 'Reservations' },
+    { id: 'season', label: 'Dates' },
+    { id: 'days', label: 'Days' },
+    { id: 'events', label: 'Events' },
+    { id: 'access', label: 'Password' }
   ];
 
   return (
     <div className="space-y-6">
-      <div className="bg-aged-paper rounded-2xl p-6 border border-warm-taupe">
-        <h2 className="text-xl font-serif font-bold">Ramadan Volunteer Calendar</h2>
-        <p className="text-xs text-charcoal mt-1">
-          Send everyone the link pawtx.org/#ramadan and the shared password (Shared password tab). Volunteers
-          choose how many guests they will invite, pick evenings and type their name. You then write on each
-          reservation whom to invite (Overview tab). All dates are Odessa (America/Chicago) dates.
-        </p>
-        <div className="flex flex-wrap gap-2 mt-4">
-          {tabs.map(({ id, label, icon: Icon }) => (
+      <div>
+        <h2 className="text-2xl font-serif font-bold text-ramadan-navy">Ramadan Calendar</h2>
+        <p className="text-sm text-charcoal mt-1">Link for volunteers: pawtx.org/#ramadan</p>
+        <div className="flex flex-wrap gap-x-5 gap-y-1 mt-4 border-b border-warm-taupe">
+          {tabs.map(({ id, label }) => (
             <button
               key={id}
               type="button"
@@ -136,11 +132,10 @@ export const RamadanAdmin: React.FC = () => {
                 setTab(id);
                 setNotice(null);
               }}
-              className={`px-3 py-2 rounded-full text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 cursor-pointer ${
-                tab === id ? 'bg-ramadan-navy text-white' : 'bg-white border border-warm-taupe hover:bg-parchment'
+              className={`-mb-px pb-2 text-sm font-semibold border-b-2 cursor-pointer ${
+                tab === id ? 'border-ramadan-navy text-ramadan-navy' : 'border-transparent text-charcoal hover:text-graphite'
               }`}
             >
-              <Icon className="w-3.5 h-3.5" />
               {label}
             </button>
           ))}
@@ -227,41 +222,37 @@ const OverviewTab: React.FC<{ data: RamadanData; reservations: AdminRamadanReser
   };
 
   const cards: [string, string | number][] = [
-    ['Slots reserved', `${stats.reserved} of ${stats.slots}`],
-    ['Guests volunteers will invite', `${stats.guestsReserved} of up to ${stats.capacity}`],
-    ['Volunteers with a slot', stats.volunteers],
-    ['Open days', stats.openDays],
+    ['Slots reserved', `${stats.reserved} / ${stats.slots}`],
+    ['Guests', `${stats.guestsReserved} / ${stats.capacity}`],
     ['Full days', stats.fullDays]
   ];
 
   return (
     <div className="space-y-6">
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+      <div className="grid grid-cols-3 gap-3">
         {cards.map(([label, value]) => (
-          <div key={label} className="bg-white rounded-xl border border-warm-taupe p-4">
-            <div className="text-[11px] font-bold uppercase tracking-wider text-charcoal">{label}</div>
-            <div className="text-xl font-bold mt-1">{value}</div>
+          <div key={label} className="bg-white rounded-xl border border-warm-taupe px-4 py-3">
+            <div className="text-2xl font-bold text-ramadan-navy">{value}</div>
+            <div className="text-xs text-charcoal">{label}</div>
           </div>
         ))}
       </div>
 
       <div className="bg-white rounded-2xl border border-warm-taupe overflow-x-auto">
         <table className="w-full text-sm">
-          <thead className="bg-porcelain text-left text-xs uppercase tracking-wider text-charcoal">
+          <thead className="text-left text-xs text-charcoal border-b border-warm-taupe">
             <tr>
-              <th className="px-4 py-3">Day</th>
-              <th className="px-4 py-3">Slot</th>
-              <th className="px-4 py-3">Guests</th>
-              <th className="px-4 py-3">Volunteer</th>
-              <th className="px-4 py-3">Phone</th>
-              <th className="px-4 py-3">Whom to invite</th>
+              <th className="px-4 py-3 font-semibold">Evening</th>
+              <th className="px-4 py-3 font-semibold">Volunteer</th>
+              <th className="px-4 py-3 font-semibold">Guests</th>
+              <th className="px-4 py-3 font-semibold">Whom to invite</th>
               <th className="px-4 py-3" />
             </tr>
           </thead>
           <tbody className="divide-y divide-warm-taupe">
             {reservations.length === 0 && (
               <tr>
-                <td colSpan={7} className="px-4 py-6 text-center text-charcoal">No reservations yet.</td>
+                <td colSpan={5} className="px-4 py-6 text-center text-charcoal">No reservations yet.</td>
               </tr>
             )}
             {reservations.map((r) => {
@@ -269,20 +260,24 @@ const OverviewTab: React.FC<{ data: RamadanData; reservations: AdminRamadanReser
               const capacity = slotLayout(data.settings, index.overrides.get(r.day))[r.slot - 1];
               return (
                 <tr key={r.id}>
-                  <td className="px-4 py-3 whitespace-nowrap">
-                    {n ? <span className="font-bold text-ramadan-green">Day {n}</span> : null} {dateLabel(r.day)}
+                  <td className="px-4 py-3 whitespace-nowrap align-top">
+                    <div className="font-semibold">{dateLabel(r.day)}</div>
+                    <div className="text-xs text-charcoal">
+                      {n ? `Day ${n} · ` : ''}Slot {r.slot}
+                    </div>
                   </td>
-                  <td className="px-4 py-3">{r.slot}</td>
-                  <td className="px-4 py-3 whitespace-nowrap">
+                  <td className="px-4 py-3 align-top">
+                    <div className="font-semibold">{r.volunteerName}</div>
+                    {r.volunteerPhone && <div className="text-xs text-charcoal whitespace-nowrap">{r.volunteerPhone}</div>}
+                  </td>
+                  <td className="px-4 py-3 whitespace-nowrap align-top">
                     {r.guests}
                     {capacity ? <span className="text-xs text-charcoal"> / {capacity}</span> : null}
                   </td>
-                  <td className="px-4 py-3 font-bold">{r.volunteerName}</td>
-                  <td className="px-4 py-3 text-xs whitespace-nowrap">{r.volunteerPhone || '—'}</td>
-                  <td className="px-4 py-3 min-w-[220px]">
+                  <td className="px-4 py-3 min-w-[220px] align-top">
                     <InviteNoteEditor reservation={r} run={run} />
                   </td>
-                  <td className="px-4 py-3 text-right">
+                  <td className="px-4 py-3 text-right align-top">
                     <button
                       type="button"
                       onClick={() => cancel(r)}
@@ -450,7 +445,6 @@ const SeasonTab: React.FC<{ settings: RamadanSettings; run: Run }> = ({ settings
 
       <div>
         <h3 className="font-bold text-sm mb-2">Default slots for every day</h3>
-        <p className="text-xs text-charcoal mb-3">Individual days can be set differently on the Days tab.</p>
         <SlotLayoutEditor value={form.defaultSlotGuests} onChange={(next) => setForm({ ...form, defaultSlotGuests: next })} />
       </div>
 
@@ -662,9 +656,6 @@ const EventsTab: React.FC<{ events: RamadanCalendarEvent[]; settings: RamadanSet
     <div className="space-y-6">
       <form onSubmit={submit} className="bg-white rounded-2xl border border-warm-taupe p-6 space-y-4">
         <h3 className="font-bold text-sm">{editingId ? 'Edit event' : 'Add an event'}</h3>
-        <p className="text-xs text-charcoal">
-          Events show on the calendar for volunteers. A day with an event cannot be reserved.
-        </p>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div>
             <label className="pawtx-label">Date *</label>
@@ -783,10 +774,7 @@ const AccessTab: React.FC<{ run: Run }> = ({ run }) => {
           <KeyRound className="w-4 h-4" /> Shared password
         </h3>
         <p className="text-xs text-charcoal">
-          Everyone gets the same link, <strong>pawtx.org/#ramadan</strong>, and the same password. Nothing is emailed;
-          you send both yourself. Volunteers type their own name when they reserve. Anyone who knows the password can
-          reserve under any name, so share it only with your volunteers. Changing it locks everyone out until they
-          enter the new one; their reservations stay.
+          Send it with the link. Changing it signs everyone out; reservations stay.
         </p>
         <p className="text-sm">
           {status === null
@@ -831,9 +819,6 @@ const AccessTab: React.FC<{ run: Run }> = ({ run }) => {
           </div>
         )}
       </div>
-      <p className="text-xs text-charcoal">
-        Admins do not need the shared password: signing in through the Volunteer Portal is enough to open the calendar.
-      </p>
     </div>
   );
 };

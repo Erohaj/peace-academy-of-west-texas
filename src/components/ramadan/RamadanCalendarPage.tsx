@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { CalendarDays, CheckCircle2, Info, Lock, Moon, RefreshCw, Star, Users } from 'lucide-react';
+import { Lock, Moon, RefreshCw } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import { reportError } from '../../lib/api/errors';
 import {
@@ -20,9 +20,7 @@ import {
   indexRamadanData,
   monthOf,
   RamadanData,
-  ramadanDays,
   SlotHolders,
-  ramadanLength,
   todayIso
 } from '../../lib/ramadan';
 import type { ActionError } from '../../types';
@@ -247,9 +245,7 @@ export const RamadanCalendarPage: React.FC = () => {
   }
 
   const { settings } = data;
-  const seasonYear = Number(settings.firstFastingDay.slice(0, 4));
   const monthPrefix = `${view.year}-${String(view.month + 1).padStart(2, '0')}`;
-  const monthDays = ramadanDays(settings).filter((iso) => iso.startsWith(monthPrefix)).map(getDay);
   const monthEvents = data.events.filter((e) => e.date.startsWith(monthPrefix));
   // The picker goes no higher than the biggest slot anywhere this season.
   const maxGuests = Math.max(
@@ -257,217 +253,102 @@ export const RamadanCalendarPage: React.FC = () => {
     ...settings.defaultSlotGuests,
     ...data.days.flatMap((d) => d.slotGuests ?? [])
   );
-  const longDate = (iso: string) =>
-    formatIsoDate(iso, language, { weekday: 'short', month: 'short', day: 'numeric' });
+  const shortDate = (iso: string) => formatIsoDate(iso, language, { month: 'short', day: 'numeric' });
 
   return (
     <section className="bg-parchment min-h-screen text-graphite pb-16">
-      {/* Header band */}
-      <div className="bg-gradient-to-b from-ramadan-navy to-ramadan-navy-deep text-white">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 text-center">
-          <div className="flex items-center justify-center gap-2 text-ramadan-gold">
-            <Moon className="w-6 h-6" />
-            <Star className="w-4 h-4" />
+      <header className="max-w-3xl mx-auto px-4 pt-10 pb-6 text-center">
+        <Moon className="w-6 h-6 text-ramadan-gold mx-auto" aria-hidden="true" />
+        <h1 className="text-3xl sm:text-4xl font-serif font-bold text-ramadan-navy mt-2">{t('ramadan.title')}</h1>
+        <p className="text-sm text-charcoal mt-2">
+          {shortDate(settings.firstFastingDay)} – {shortDate(settings.lastFastingDay)}
+          <span className="mx-2 text-ramadan-gold">·</span>
+          {t('ramadan.eid')} {shortDate(settings.eidDate)}
+        </p>
+      </header>
+
+      <div className="max-w-3xl mx-auto px-3 sm:px-4 space-y-5">
+        {/* Step 1, then step 2 is the calendar itself. */}
+        <div className="bg-white rounded-2xl border border-warm-taupe px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="text-sm font-bold">{t('ramadan.steps.guests')}</div>
+            <div className="text-xs text-charcoal">{t('ramadan.steps.dates')}</div>
           </div>
-          <h1 className="text-3xl sm:text-4xl font-serif font-bold mt-2">{t('ramadan.title')}</h1>
-          <p className="text-sm sm:text-base text-white/80 mt-1">{t('ramadan.subtitle')}</p>
+          <GuestCountPicker value={guestCount} onChange={setGuestCount} max={maxGuests} />
         </div>
-      </div>
 
-      {/* Season facts */}
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 -mt-4">
-        <div className="bg-ramadan-gold-soft border border-ramadan-gold/50 rounded-2xl px-4 sm:px-6 py-3 flex flex-wrap items-center gap-x-6 gap-y-2 text-sm shadow-sm">
-          <span className="font-bold flex items-center gap-2">
-            <CalendarDays className="w-4 h-4 text-ramadan-green" />
-            {t('ramadan.season', { year: seasonYear })}
-          </span>
-          <span>
-            <span className="text-charcoal">{t('ramadan.firstDay')}:</span>{' '}
-            <strong className="text-ramadan-green">
-              {longDate(settings.firstFastingDay)} ({t('ramadan.dayLabel', { n: 1 })})
-            </strong>
-          </span>
-          <span>
-            <span className="text-charcoal">{t('ramadan.lastDay')}:</span>{' '}
-            <strong className="text-ramadan-green">
-              {longDate(settings.lastFastingDay)} ({t('ramadan.dayLabel', { n: ramadanLength(settings) })})
-            </strong>
-          </span>
-          <span>
-            <span className="text-charcoal">{t('ramadan.eid')}:</span>{' '}
-            <strong className="text-ramadan-navy">{longDate(settings.eidDate)}</strong>
-          </span>
-          <span className="text-xs text-charcoal italic flex items-center gap-1 basis-full lg:basis-auto lg:ml-auto">
-            <Info className="w-3.5 h-3.5 shrink-0" />
-            {t('ramadan.datesNote')}
-          </span>
-        </div>
-      </div>
+        <RamadanMonth
+          year={view.year}
+          month={view.month}
+          language={language}
+          getDay={getDay}
+          onPrev={() => shiftMonth(-1)}
+          onNext={() => shiftMonth(1)}
+          onSelect={openDay}
+          holders={holders}
+        />
 
-      <div className="max-w-7xl mx-auto px-2 sm:px-6 lg:px-8 mt-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <div className="lg:col-span-8 space-y-6">
-          {/* The three steps, in the order they happen. */}
-          <div className="bg-white rounded-2xl border border-warm-taupe shadow-sm p-4 sm:p-5 grid gap-4 sm:grid-cols-3">
-            <div className="sm:col-span-1">
-              <div className="text-sm font-bold text-ramadan-green">{t('ramadan.steps.guests')}</div>
-              <div className="mt-2">
-                <GuestCountPicker value={guestCount} onChange={setGuestCount} max={maxGuests} />
-              </div>
-              <p className="text-xs text-charcoal mt-2">{t('ramadan.steps.guestsHint')}</p>
-            </div>
-            <div className="text-sm font-bold text-ramadan-navy sm:border-l sm:border-warm-taupe sm:pl-4 flex items-start gap-2">
-              <CalendarDays className="w-4 h-4 mt-0.5 shrink-0" />
-              {t('ramadan.steps.dates')}
-            </div>
-            <div className="text-sm text-charcoal sm:border-l sm:border-warm-taupe sm:pl-4 flex items-start gap-2">
-              <Users className="w-4 h-4 mt-0.5 shrink-0 text-ramadan-mine" />
-              {t('ramadan.steps.invite')}
-            </div>
-          </div>
+        <Legend />
 
-          <RamadanMonth
-            year={view.year}
-            month={view.month}
-            language={language}
-            getDay={getDay}
-            onPrev={() => shiftMonth(-1)}
-            onNext={() => shiftMonth(1)}
-            onSelect={openDay}
-            holders={holders}
-          />
-
-          <Legend />
-
-          {/* Ramadan Days, for the month on screen */}
-          <div className="bg-white rounded-2xl border border-warm-taupe shadow-sm p-4 sm:p-6">
-            <h2 className="text-lg font-serif font-bold flex items-center gap-2">
-              <Moon className="w-5 h-5 text-ramadan-green" />
-              {t('ramadan.daysHeading')}
-            </h2>
-            {monthDays.length === 0 ? (
-              <p className="text-sm text-charcoal mt-3">{t('ramadan.daysEmpty')}</p>
-            ) : (
-              <ul className="mt-3 divide-y divide-warm-taupe">
-                {monthDays.map((day) => {
-                  const capacity = day.slots.reduce((sum, s) => sum + s.guests, 0);
-                  const row = (
-                    <>
-                      <span className="w-16 shrink-0 font-bold text-ramadan-green">
-                        {t('ramadan.dayLabel', { n: day.ramadanDay })}
-                      </span>
-                      <span className="w-32 shrink-0">
-                        {formatIsoDate(day.iso, language, { weekday: 'short', month: 'long', day: 'numeric' })}
-                      </span>
-                      <span className="flex-1 min-w-0">
-                        <StatusChip day={day} />
-                      </span>
-                      {day.status !== 'event' && day.status !== 'unavailable' && (
-                        <span className="text-xs text-charcoal flex items-center gap-1 shrink-0">
-                          <Users className="w-3.5 h-3.5" />
-                          {day.slots.map((s) => s.guests).join(' + ')} = {capacity}
+        {data.myReservations.length > 0 && (
+          <div>
+            <h2 className="text-sm font-bold uppercase tracking-wider text-charcoal mb-2 px-1">{t('ramadan.myHeading')}</h2>
+            <ul className="space-y-2">
+              {data.myReservations.map((r) => {
+                const day = getDay(r.day);
+                return (
+                  <li key={r.id}>
+                    <button
+                      type="button"
+                      onClick={() => day.selectable && openDay(day)}
+                      disabled={!day.selectable}
+                      className="w-full text-left rounded-2xl bg-white border border-warm-taupe px-4 py-3 text-sm enabled:cursor-pointer enabled:hover:border-ramadan-mine"
+                    >
+                      <div className="flex items-baseline justify-between gap-3">
+                        <span className="font-bold text-ramadan-mine">
+                          {formatIsoDate(r.day, language, { weekday: 'short', month: 'short', day: 'numeric' })}
                         </span>
-                      )}
-                    </>
-                  );
-                  return (
-                    <li key={day.iso}>
-                      {day.selectable ? (
-                        <button
-                          type="button"
-                          onClick={() => openDay(day)}
-                          className="w-full flex flex-wrap sm:flex-nowrap items-center gap-x-3 gap-y-1 py-2.5 text-sm text-left hover:bg-porcelain rounded-lg px-2 cursor-pointer"
-                        >
-                          {row}
-                        </button>
-                      ) : (
-                        <div className="w-full flex flex-wrap sm:flex-nowrap items-center gap-x-3 gap-y-1 py-2.5 text-sm px-2 text-charcoal">
-                          {row}
-                        </div>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </div>
-        </div>
-
-        <aside className="lg:col-span-4 space-y-6">
-
-          {/* My reservations */}
-          <div className="bg-white rounded-2xl border border-warm-taupe shadow-sm p-5">
-            <h2 className="text-base font-serif font-bold flex items-center gap-2">
-              <CheckCircle2 className="w-5 h-5 text-ramadan-mine" />
-              {t('ramadan.myHeading')}
-            </h2>
-            {data.myReservations.length === 0 ? (
-              <p className="text-sm text-charcoal mt-2">{t('ramadan.myEmpty')}</p>
-            ) : (
-              <ul className="mt-3 space-y-2">
-                {data.myReservations.map((r) => {
-                  const day = getDay(r.day);
-                  return (
-                    <li key={r.id}>
-                      <button
-                        type="button"
-                        onClick={() => day.selectable && openDay(day)}
-                        disabled={!day.selectable}
-                        className="w-full text-left rounded-xl border border-ramadan-mine/40 bg-blue-50 px-3 py-2 text-sm enabled:cursor-pointer enabled:hover:border-ramadan-mine"
-                      >
-                        <div className="font-bold text-ramadan-mine">
-                          {day.ramadanDay ? `${t('ramadan.dayLabel', { n: day.ramadanDay })} · ` : ''}
-                          {formatIsoDate(r.day, language, { weekday: 'long', month: 'long', day: 'numeric' })}
-                        </div>
-                        <div className="text-xs text-charcoal">
-                          {r.volunteerName} · {t('ramadan.slotLabel', { n: r.slot })} · {t('ramadan.guests', { count: r.guests })}
-                          {canCancel(settings, r.day) ? '' : ` · ${t('ramadan.panel.cancelClosed')}`}
-                        </div>
-                        <div className="mt-1.5 text-xs">
-                          <span className="font-bold text-graphite">{t('ramadan.inviteHeading')}: </span>
-                          <span className="whitespace-pre-line">{r.inviteNote || t('ramadan.invitePending')}</span>
-                        </div>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </div>
-
-          {/* PAWTX events */}
-          <div className="bg-white rounded-2xl border border-warm-taupe shadow-sm p-5">
-            <h2 className="text-base font-serif font-bold">{t('ramadan.eventsHeading')}</h2>
-            {monthEvents.length === 0 ? (
-              <p className="text-sm text-charcoal mt-2">{t('ramadan.eventsEmpty')}</p>
-            ) : (
-              <ul className="mt-3 space-y-2">
-                {monthEvents.map((event) => (
-                  <li key={event.id} className="rounded-xl bg-porcelain px-3 py-2 text-sm flex gap-3">
-                    <span className="w-2.5 h-2.5 rounded-full mt-1.5 shrink-0" style={{ backgroundColor: event.color }} />
-                    <div className="min-w-0">
-                      <div className="font-bold">
-                        {formatIsoDate(event.date, language, { month: 'short', day: 'numeric' })} · {event.title}
+                        <span className="text-xs text-charcoal shrink-0">
+                          {t('ramadan.slotLabel', { n: r.slot })} · {t('ramadan.guests', { count: r.guests })}
+                        </span>
                       </div>
-                      {event.description && <p className="text-xs text-charcoal mt-0.5 whitespace-pre-line">{event.description}</p>}
-                    </div>
+                      <div className="text-xs text-charcoal mt-0.5">{r.volunteerName}</div>
+                      <div className="mt-2 text-sm whitespace-pre-line">
+                        {r.inviteNote ? (
+                          r.inviteNote
+                        ) : (
+                          <span className="text-charcoal italic">{t('ramadan.invitePending')}</span>
+                        )}
+                      </div>
+                      {!canCancel(settings, r.day) && (
+                        <div className="text-xs text-charcoal mt-1">{t('ramadan.panel.cancelClosed')}</div>
+                      )}
+                    </button>
                   </li>
-                ))}
-              </ul>
-            )}
-          </div>
-
-
-          {/* Rules */}
-          <div className="bg-ramadan-green-soft rounded-2xl border border-ramadan-green/25 p-5">
-            <h2 className="text-base font-serif font-bold text-ramadan-green">{t('ramadan.rulesHeading')}</h2>
-            <ul className="mt-2 space-y-1.5 text-sm list-disc pl-5">
-              <li>{t('ramadan.rules.onePerDay')}</li>
-              <li>{t('ramadan.rules.slotSize')}</li>
-              <li>{t('ramadan.rules.eventDays')}</li>
-              <li>{t('ramadan.rules.noGuestInfo')}</li>
+                );
+              })}
             </ul>
           </div>
-        </aside>
+        )}
+
+        {monthEvents.length > 0 && (
+          <div>
+            <h2 className="text-sm font-bold uppercase tracking-wider text-charcoal mb-2 px-1">{t('ramadan.eventsHeading')}</h2>
+            <ul className="space-y-2">
+              {monthEvents.map((event) => (
+                <li key={event.id} className="rounded-2xl bg-white border border-warm-taupe px-4 py-3 text-sm flex gap-3">
+                  <span className="w-2 h-2 rounded-full mt-1.5 shrink-0" style={{ backgroundColor: event.color }} />
+                  <div className="min-w-0">
+                    <div className="font-bold">
+                      {shortDate(event.date)} · {event.title}
+                    </div>
+                    {event.description && <p className="text-xs text-charcoal mt-0.5 whitespace-pre-line">{event.description}</p>}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
       </div>
 
       <RamadanDayPanel
@@ -476,6 +357,7 @@ export const RamadanCalendarPage: React.FC = () => {
         language={language}
         busy={busy}
         guestCount={guestCount}
+        maxGuests={maxGuests}
         name={details.name}
         phone={details.phone}
         onDetailsChange={(name, phone) => setDetails({ name, phone })}
@@ -494,49 +376,19 @@ export const RamadanCalendarPage: React.FC = () => {
   );
 };
 
-const StatusChip: React.FC<{ day: DayInfo }> = ({ day }) => {
-  const { t } = useTranslation();
-  const styles: Record<string, string> = {
-    available: 'bg-ramadan-green-soft text-ramadan-green',
-    mine: 'bg-blue-100 text-ramadan-mine',
-    full: 'bg-gray-200 text-gray-700',
-    event: 'bg-violet-100 text-ramadan-event',
-    unavailable: 'bg-gray-200 text-gray-600',
-    past: 'bg-gray-100 text-gray-500',
-    none: ''
-  };
-  const label =
-    day.status === 'available'
-      ? t('ramadan.slotsFree', { count: day.freeSlots })
-      : day.status === 'event'
-        ? day.events.map((e) => e.title).join(', ')
-        : day.status === 'unavailable'
-          ? day.note || t('ramadan.status.unavailable')
-          : t(`ramadan.status.${day.status}`);
-  return (
-    <span className={`inline-block rounded-full px-2.5 py-0.5 text-xs font-bold truncate max-w-full ${styles[day.status]}`}>
-      {label}
-    </span>
-  );
-};
-
 const Legend: React.FC = () => {
   const { t } = useTranslation();
   const items: [string, string][] = [
-    ['bg-ramadan-green-soft border border-ramadan-green/40', t('ramadan.legend.ramadan')],
-    ['border-2 border-ramadan-green bg-white rounded-full', t('ramadan.legend.available')],
-    ['bg-ramadan-mine rounded-full', t('ramadan.legend.mine')],
-    ['bg-gray-200 border border-gray-300', t('ramadan.legend.full')],
-    ['bg-ramadan-event', t('ramadan.legend.event')],
-    ['bg-gray-100 border border-gray-200', t('ramadan.legend.unavailable')],
-    ['bg-ramadan-gold-soft border border-ramadan-gold', t('ramadan.legend.eid')]
+    ['border border-ramadan-green bg-ramadan-green-soft', t('ramadan.legend.available')],
+    ['bg-ramadan-mine', t('ramadan.legend.mine')],
+    ['bg-gray-300', t('ramadan.legend.full')],
+    ['bg-ramadan-event', t('ramadan.legend.event')]
   ];
   return (
-    <div className="bg-white rounded-2xl border border-warm-taupe px-4 py-3 flex flex-wrap gap-x-5 gap-y-2 text-xs">
-      <span className="font-bold">{t('ramadan.legend.heading')}:</span>
+    <div className="flex flex-wrap justify-center gap-x-5 gap-y-1.5 text-xs text-charcoal">
       {items.map(([swatch, label]) => (
         <span key={label} className="flex items-center gap-1.5">
-          <span className={`inline-block w-3.5 h-3.5 rounded ${swatch}`} />
+          <span className={`inline-block w-2.5 h-2.5 rounded-full ${swatch}`} />
           {label}
         </span>
       ))}
@@ -578,10 +430,8 @@ const SharedPasswordForm: React.FC<{ onUnlocked: () => void }> = ({ onUnlocked }
     <section className="py-16 bg-parchment min-h-[70vh] flex items-center justify-center text-graphite">
       <form onSubmit={submit} className="max-w-sm w-full mx-auto px-4 space-y-4">
         <div className="text-center space-y-3">
-          <div className="w-14 h-14 bg-ramadan-navy text-ramadan-gold rounded-2xl flex items-center justify-center mx-auto">
-            <Moon className="w-7 h-7" />
-          </div>
-          <h1 className="text-2xl font-serif font-bold">{t('ramadan.unlock.title')}</h1>
+          <Moon className="w-7 h-7 text-ramadan-gold mx-auto" aria-hidden="true" />
+          <h1 className="text-2xl font-serif font-bold text-ramadan-navy">{t('ramadan.unlock.title')}</h1>
           <p className="text-sm text-charcoal">{t('ramadan.unlock.text')}</p>
         </div>
         <div>
@@ -604,7 +454,7 @@ const SharedPasswordForm: React.FC<{ onUnlocked: () => void }> = ({ onUnlocked }
         <button
           type="submit"
           disabled={busy}
-          className="w-full bg-ramadan-navy hover:bg-ramadan-navy-deep text-white px-6 py-3 rounded-full text-xs font-bold uppercase tracking-widest cursor-pointer disabled:opacity-60 flex items-center justify-center gap-2"
+          className="w-full bg-ramadan-navy hover:bg-ramadan-navy-deep text-white px-6 py-3 rounded-full text-sm font-semibold cursor-pointer disabled:opacity-60 flex items-center justify-center gap-2"
         >
           <Lock className="w-3.5 h-3.5" />
           {busy ? t('ramadan.unlock.opening') : t('ramadan.unlock.submit')}
@@ -634,9 +484,7 @@ const RamadanGate: React.FC<{ gate: Gate; onRetry: () => void }> = ({ gate, onRe
   return (
     <section className="py-20 bg-parchment min-h-[70vh] flex items-center justify-center text-graphite">
       <div className="max-w-md w-full mx-auto px-4 text-center space-y-4">
-        <div className="w-14 h-14 bg-ramadan-navy text-ramadan-gold rounded-2xl flex items-center justify-center mx-auto">
-          <Moon className="w-7 h-7" />
-        </div>
+        <Moon className="w-7 h-7 text-ramadan-gold mx-auto" aria-hidden="true" />
         <h1 className="text-2xl font-serif font-bold">{content.title}</h1>
         <p className="text-sm text-charcoal">{content.text}</p>
         {gate === 'error' && (

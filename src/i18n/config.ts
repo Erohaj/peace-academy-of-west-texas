@@ -482,10 +482,10 @@ const resources = {
         legend: {
           heading: "Legend",
           ramadan: "Ramadan day",
-          available: "Available slot",
-          mine: "Your reservation",
-          full: "Full",
-          event: "PAWTX event (not selectable)",
+          available: "Free",
+          mine: "Yours",
+          full: "Taken",
+          event: "PAWTX event",
           unavailable: "Not available",
           eid: "Eid al-Fitr"
         },
@@ -506,6 +506,7 @@ const resources = {
         panel: {
           close: "Close",
           slotsHeading: "Slots",
+          guests: "Guests",
           reserve: "Reserve",
           reserving: "Reserving…",
           cancel: "Cancel my reservation",
@@ -518,14 +519,14 @@ const resources = {
           alreadyHaveOne: "You already have a slot on this day."
         },
         confirmed: {
-          title: "Your slot is reserved",
-          text: "{{date}}, slot {{slot}}, {{guests}}. PAWTX will write under My reservations whom to invite."
+          title: "Reserved",
+          text: "{{date}}, slot {{slot}}, {{guests}}. PAWTX will write here whom to invite."
         },
         cancelled: "Your reservation was cancelled.",
         steps: {
-          guests: "1. How many guests will you invite?",
+          guests: "How many guests will you invite?",
           guestsHint: "Each slot shows the most guests it can take.",
-          dates: "2. Choose your evenings in the calendar",
+          dates: "Then tap a green day to reserve.",
           invite: "3. PAWTX writes whom to invite. You will see it under My reservations."
         },
         fewer: "Fewer guests",
@@ -1037,10 +1038,10 @@ const resources = {
         legend: {
           heading: "Leyenda",
           ramadan: "Día de Ramadán",
-          available: "Turno disponible",
-          mine: "Tu reserva",
-          full: "Completo",
-          event: "Evento de PAWTX (no seleccionable)",
+          available: "Libre",
+          mine: "Tuyo",
+          full: "Ocupado",
+          event: "Evento de PAWTX",
           unavailable: "No disponible",
           eid: "Eid al-Fitr"
         },
@@ -1061,6 +1062,7 @@ const resources = {
         panel: {
           close: "Cerrar",
           slotsHeading: "Turnos",
+          guests: "Invitados",
           reserve: "Reservar",
           reserving: "Reservando…",
           cancel: "Cancelar mi reserva",
@@ -1073,14 +1075,14 @@ const resources = {
           alreadyHaveOne: "Ya tienes un turno este día."
         },
         confirmed: {
-          title: "Tu turno está reservado",
-          text: "{{date}}, turno {{slot}}, {{guests}}. PAWTX escribirá en Mis reservas a quién invitar."
+          title: "Reservado",
+          text: "{{date}}, turno {{slot}}, {{guests}}. PAWTX escribirá aquí a quién invitar."
         },
         cancelled: "Tu reserva fue cancelada.",
         steps: {
-          guests: "1. ¿Cuántos invitados vas a recibir?",
+          guests: "¿Cuántos invitados vas a recibir?",
           guestsHint: "Cada turno indica cuántos invitados admite como máximo.",
-          dates: "2. Elige tus noches en el calendario",
+          dates: "Luego toca un día verde para reservar.",
           invite: "3. PAWTX escribe a quién invitar. Lo verás en Mis reservas."
         },
         fewer: "Menos invitados",
