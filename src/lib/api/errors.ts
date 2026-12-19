@@ -49,6 +49,7 @@ const SQLSTATE_TO_ACTION_ERROR: Record<string, ActionError> = {
   PA029: 'ramadan_cancel_closed',
   PA030: 'ramadan_reservations_in_the_way',
   PA031: 'ramadan_reservation_not_found',
+  PA032: 'ramadan_invalid_guest_count',
   // A shift signup that would exceed spots_total trips the
   // shifts_not_overbooked CHECK constraint inside the sync trigger.
   '23514': 'shift_full',

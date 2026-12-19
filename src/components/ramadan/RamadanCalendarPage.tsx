@@ -1,13 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { CalendarDays, CheckCircle2, Info, Lock, Moon, RefreshCw, Star, Users } from 'lucide-react';
+import { CalendarDays, CheckCircle2, Info, KeyRound, Lock, LogOut, Moon, RefreshCw, Star, Users } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import { reportError } from '../../lib/api/errors';
 import {
   cancelRamadanReservation,
+  changeMyPassword,
   fetchRamadanData,
   hasRamadanAccess,
-  reserveRamadanSlot
+  reserveRamadanSlot,
+  signInWithPassword
 } from '../../lib/api/ramadan';
 import {
   canCancel,
@@ -24,6 +26,7 @@ import {
 import type { ActionError } from '../../types';
 import { RamadanMonth } from './RamadanMonth';
 import { RamadanDayPanel } from './RamadanDayPanel';
+import { GuestCountPicker } from './GuestCountPicker';
 
 type Gate = 'checking' | 'signedOut' | 'noAccess' | 'loading' | 'notReady' | 'error' | 'ready';
 
@@ -36,13 +39,16 @@ type Gate = 'checking' | 'signedOut' | 'noAccess' | 'loading' | 'notReady' | 'er
  */
 export const RamadanCalendarPage: React.FC = () => {
   const { t } = useTranslation();
-  const { volunteer, isLoggedIn, authStatus, language, setActiveTab } = useAppStore();
+  const { volunteer, isLoggedIn, authStatus, language, logout } = useAppStore();
 
   const [gate, setGate] = useState<Gate>('checking');
   const [data, setData] = useState<RamadanData | null>(null);
   const [view, setView] = useState<{ year: number; month: number } | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Step 1: how many guests the volunteer will invite. Carried into every
+  // reservation they make until they change it.
+  const [guestCount, setGuestCount] = useState(5);
   const [message, setMessage] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
 
   const userId = volunteer?.id ?? null;
@@ -136,8 +142,8 @@ export const RamadanCalendarPage: React.FC = () => {
     setBusy(true);
     setMessage(null);
     try {
-      const reservation = await reserveRamadanSlot(selected, slot);
-      const guests = getDay(selected).slots.find((s) => s.slot === slot)?.guests ?? 0;
+      const reservation = await reserveRamadanSlot(selected, slot, guestCount);
+      const guests = reservation.guests;
       setMessage({
         kind: 'success',
         text: `${t('ramadan.confirmed.title')}. ${t('ramadan.confirmed.text', {
@@ -172,7 +178,8 @@ export const RamadanCalendarPage: React.FC = () => {
   };
 
   if (gate !== 'ready' || !data || !view || !index) {
-    return <RamadanGate gate={gate} onSignIn={() => setActiveTab('volunteer')} onRetry={() => void load(true)} />;
+    if (gate === 'signedOut') return <PasswordSignIn />;
+    return <RamadanGate gate={gate} onRetry={() => void load(true)} />;
   }
 
   const { settings } = data;
@@ -180,6 +187,12 @@ export const RamadanCalendarPage: React.FC = () => {
   const monthPrefix = `${view.year}-${String(view.month + 1).padStart(2, '0')}`;
   const monthDays = ramadanDays(settings).filter((iso) => iso.startsWith(monthPrefix)).map(getDay);
   const monthEvents = data.events.filter((e) => e.date.startsWith(monthPrefix));
+  // The picker goes no higher than the biggest slot anywhere this season.
+  const maxGuests = Math.max(
+    1,
+    ...settings.defaultSlotGuests,
+    ...data.days.flatMap((d) => d.slotGuests ?? [])
+  );
   const longDate = (iso: string) =>
     formatIsoDate(iso, language, { weekday: 'short', month: 'short', day: 'numeric' });
 
@@ -229,6 +242,25 @@ export const RamadanCalendarPage: React.FC = () => {
 
       <div className="max-w-7xl mx-auto px-2 sm:px-6 lg:px-8 mt-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
         <div className="lg:col-span-8 space-y-6">
+          {/* The three steps, in the order they happen. */}
+          <div className="bg-white rounded-2xl border border-warm-taupe shadow-sm p-4 sm:p-5 grid gap-4 sm:grid-cols-3">
+            <div className="sm:col-span-1">
+              <div className="text-sm font-bold text-ramadan-green">{t('ramadan.steps.guests')}</div>
+              <div className="mt-2">
+                <GuestCountPicker value={guestCount} onChange={setGuestCount} max={maxGuests} />
+              </div>
+              <p className="text-xs text-charcoal mt-2">{t('ramadan.steps.guestsHint')}</p>
+            </div>
+            <div className="text-sm font-bold text-ramadan-navy sm:border-l sm:border-warm-taupe sm:pl-4 flex items-start gap-2">
+              <CalendarDays className="w-4 h-4 mt-0.5 shrink-0" />
+              {t('ramadan.steps.dates')}
+            </div>
+            <div className="text-sm text-charcoal sm:border-l sm:border-warm-taupe sm:pl-4 flex items-start gap-2">
+              <Users className="w-4 h-4 mt-0.5 shrink-0 text-ramadan-mine" />
+              {t('ramadan.steps.invite')}
+            </div>
+          </div>
+
           <RamadanMonth
             year={view.year}
             month={view.month}
@@ -308,7 +340,6 @@ export const RamadanCalendarPage: React.FC = () => {
               <ul className="mt-3 space-y-2">
                 {data.myReservations.map((r) => {
                   const day = getDay(r.day);
-                  const guests = day.slots.find((s) => s.slot === r.slot)?.guests;
                   return (
                     <li key={r.id}>
                       <button
@@ -322,9 +353,12 @@ export const RamadanCalendarPage: React.FC = () => {
                           {formatIsoDate(r.day, language, { weekday: 'long', month: 'long', day: 'numeric' })}
                         </div>
                         <div className="text-xs text-charcoal">
-                          {t('ramadan.slotLabel', { n: r.slot })}
-                          {guests ? ` · ${t('ramadan.guests', { count: guests })}` : ''}
+                          {t('ramadan.slotLabel', { n: r.slot })} · {t('ramadan.guests', { count: r.guests })}
                           {canCancel(settings, r.day) ? '' : ` · ${t('ramadan.panel.cancelClosed')}`}
+                        </div>
+                        <div className="mt-1.5 text-xs">
+                          <span className="font-bold text-graphite">{t('ramadan.inviteHeading')}: </span>
+                          <span className="whitespace-pre-line">{r.inviteNote || t('ramadan.invitePending')}</span>
                         </div>
                       </button>
                     </li>
@@ -356,6 +390,17 @@ export const RamadanCalendarPage: React.FC = () => {
             )}
           </div>
 
+          <ChangePassword />
+
+          <button
+            type="button"
+            onClick={() => void logout()}
+            className="w-full px-4 py-2.5 rounded-full border border-warm-taupe text-xs font-bold uppercase tracking-wider text-charcoal hover:bg-white flex items-center justify-center gap-1.5 cursor-pointer"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            {t('ramadan.signOut')}
+          </button>
+
           {/* Rules */}
           <div className="bg-ramadan-green-soft rounded-2xl border border-ramadan-green/25 p-5">
             <h2 className="text-base font-serif font-bold text-ramadan-green">{t('ramadan.rulesHeading')}</h2>
@@ -374,6 +419,8 @@ export const RamadanCalendarPage: React.FC = () => {
         settings={settings}
         language={language}
         busy={busy}
+        guestCount={guestCount}
+        onGuestCountChange={(n) => setGuestCount(Math.min(n, maxGuests))}
         message={message}
         onReserve={(slot) => void reserve(slot)}
         onCancel={(id) => void cancel(id)}
@@ -437,11 +484,157 @@ const Legend: React.FC = () => {
   );
 };
 
-const RamadanGate: React.FC<{ gate: Gate; onSignIn: () => void; onRetry: () => void }> = ({
-  gate,
-  onSignIn,
-  onRetry
-}) => {
+/**
+ * Password sign-in, with the login and password an admin made for the
+ * volunteer (Admin → Ramadan Calendar → Volunteer access). No email is sent;
+ * the store's auth listener takes the session from here, and this page then
+ * checks access like it would after any other sign-in.
+ */
+const PasswordSignIn: React.FC = () => {
+  const { t } = useTranslation();
+  const [login, setLogin] = useState('');
+  const [password, setPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!login.trim() || !password || busy) return;
+    setBusy(true);
+    setError(null);
+    const result = await signInWithPassword(login, password).catch(() => 'network' as const);
+    setBusy(false);
+    if (result === 'ok') return;
+    setPassword('');
+    setError(
+      result === 'wrong'
+        ? t('ramadan.signIn.wrong')
+        : result === 'rate_limited'
+          ? t('ramadan.signIn.rateLimited')
+          : t('ramadan.signIn.error')
+    );
+  };
+
+  return (
+    <section className="py-16 bg-parchment min-h-[70vh] flex items-center justify-center text-graphite">
+      <form onSubmit={submit} className="max-w-sm w-full mx-auto px-4 space-y-4">
+        <div className="text-center space-y-3">
+          <div className="w-14 h-14 bg-ramadan-navy text-ramadan-gold rounded-2xl flex items-center justify-center mx-auto">
+            <Moon className="w-7 h-7" />
+          </div>
+          <h1 className="text-2xl font-serif font-bold">{t('ramadan.signIn.title')}</h1>
+          <p className="text-sm text-charcoal">{t('ramadan.signIn.text')}</p>
+        </div>
+        <div>
+          <label htmlFor="ramadan-login" className="pawtx-label">{t('ramadan.signIn.login')}</label>
+          <input
+            id="ramadan-login"
+            className="pawtx-field"
+            autoComplete="username"
+            autoCapitalize="none"
+            spellCheck={false}
+            value={login}
+            onChange={(e) => setLogin(e.target.value)}
+            required
+          />
+        </div>
+        <div>
+          <label htmlFor="ramadan-password" className="pawtx-label">{t('ramadan.signIn.password')}</label>
+          <input
+            id="ramadan-password"
+            type="password"
+            className="pawtx-field"
+            autoComplete="current-password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            required
+          />
+        </div>
+        {error && (
+          <p role="alert" className="text-sm text-red-700">
+            {error}
+          </p>
+        )}
+        <button
+          type="submit"
+          disabled={busy}
+          className="w-full bg-ramadan-navy hover:bg-ramadan-navy-deep text-white px-6 py-3 rounded-full text-xs font-bold uppercase tracking-widest cursor-pointer disabled:opacity-60 flex items-center justify-center gap-2"
+        >
+          <Lock className="w-3.5 h-3.5" />
+          {busy ? t('ramadan.signIn.signingIn') : t('ramadan.signIn.submit')}
+        </button>
+        <p className="text-xs text-charcoal text-center">{t('ramadan.signIn.noAccount')}</p>
+      </form>
+    </section>
+  );
+};
+
+const ChangePassword: React.FC = () => {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const [first, setFirst] = useState('');
+  const [second, setSecond] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (first.length < 8) return setNote({ ok: false, text: t('ramadan.password.tooShort') });
+    if (first !== second) return setNote({ ok: false, text: t('ramadan.password.mismatch') });
+    setBusy(true);
+    try {
+      await changeMyPassword(first);
+      setFirst('');
+      setSecond('');
+      setNote({ ok: true, text: t('ramadan.password.saved') });
+    } catch (error) {
+      reportError('Password change failed', error);
+      setNote({ ok: false, text: t('ramadan.password.error') });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="bg-white rounded-2xl border border-warm-taupe shadow-sm p-5">
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        className="w-full text-left text-base font-serif font-bold flex items-center gap-2 cursor-pointer"
+      >
+        <KeyRound className="w-5 h-5 text-ramadan-navy" />
+        {t('ramadan.password.heading')}
+      </button>
+      {open && (
+        <form onSubmit={save} className="mt-3 space-y-3">
+          <div>
+            <label htmlFor="ramadan-new-password" className="pawtx-label">{t('ramadan.password.new')}</label>
+            <input id="ramadan-new-password" type="password" autoComplete="new-password" className="pawtx-field" value={first} onChange={(e) => setFirst(e.target.value)} />
+          </div>
+          <div>
+            <label htmlFor="ramadan-repeat-password" className="pawtx-label">{t('ramadan.password.repeat')}</label>
+            <input id="ramadan-repeat-password" type="password" autoComplete="new-password" className="pawtx-field" value={second} onChange={(e) => setSecond(e.target.value)} />
+          </div>
+          {note && (
+            <p role={note.ok ? 'status' : 'alert'} className={`text-sm ${note.ok ? 'text-ramadan-green' : 'text-red-700'}`}>
+              {note.text}
+            </p>
+          )}
+          <button
+            type="submit"
+            disabled={busy}
+            className="bg-ramadan-navy hover:bg-ramadan-navy-deep text-white px-5 py-2 rounded-full text-xs font-bold uppercase tracking-widest cursor-pointer disabled:opacity-60"
+          >
+            {t('ramadan.password.save')}
+          </button>
+        </form>
+      )}
+    </div>
+  );
+};
+
+const RamadanGate: React.FC<{ gate: Gate; onRetry: () => void }> = ({ gate, onRetry }) => {
   const { t } = useTranslation();
 
   if (gate === 'checking' || gate === 'loading' || gate === 'ready') {
@@ -467,15 +660,6 @@ const RamadanGate: React.FC<{ gate: Gate; onSignIn: () => void; onRetry: () => v
         </div>
         <h1 className="text-2xl font-serif font-bold">{content.title}</h1>
         <p className="text-sm text-charcoal">{content.text}</p>
-        {gate === 'signedOut' && (
-          <button
-            type="button"
-            onClick={onSignIn}
-            className="bg-ramadan-navy hover:bg-ramadan-navy-deep text-white px-6 py-2.5 rounded-full text-xs font-bold uppercase tracking-widest cursor-pointer"
-          >
-            {t('ramadan.gate.signInButton')}
-          </button>
-        )}
         {gate === 'error' && (
           <button
             type="button"

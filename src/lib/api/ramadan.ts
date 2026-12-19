@@ -2,6 +2,7 @@ import type { Tables } from '../database.types';
 import { requireSupabase } from '../supabaseClient';
 import {
   addDays,
+  loginToEmail,
   RamadanCalendarEvent,
   RamadanData,
   RamadanDayOverride,
@@ -51,7 +52,14 @@ function mapEvent(row: EventRow): RamadanCalendarEvent {
 }
 
 function mapReservation(row: ReservationRow): RamadanReservation {
-  return { id: row.id, day: row.day, slot: row.slot, createdAt: row.created_at };
+  return {
+    id: row.id,
+    day: row.day,
+    slot: row.slot,
+    guests: row.guests,
+    inviteNote: row.invite_note,
+    createdAt: row.created_at
+  };
 }
 
 /**
@@ -115,10 +123,11 @@ export async function fetchRamadanData(userId: string): Promise<RamadanData | nu
   };
 }
 
-export async function reserveRamadanSlot(day: string, slot: number): Promise<RamadanReservation> {
+export async function reserveRamadanSlot(day: string, slot: number, guests: number): Promise<RamadanReservation> {
   const { data, error } = await requireSupabase().rpc('reserve_ramadan_slot', {
     p_day: day,
-    p_slot: slot
+    p_slot: slot,
+    p_guests: guests
   });
   if (error) throw error;
   return mapReservation(data as ReservationRow);
@@ -126,6 +135,37 @@ export async function reserveRamadanSlot(day: string, slot: number): Promise<Ram
 
 export async function cancelRamadanReservation(id: string): Promise<void> {
   const { error } = await requireSupabase().rpc('cancel_ramadan_reservation', { p_id: id });
+  if (error) throw error;
+}
+
+// ---------------------------------------------------------------------------
+// Password sign-in
+// ---------------------------------------------------------------------------
+
+export type PasswordSignInResult = 'ok' | 'wrong' | 'rate_limited' | 'network';
+
+/**
+ * Signs in with the login and password an admin gave the volunteer. The
+ * store's auth listener picks up the session, exactly as it does after a
+ * magic link, so nothing else needs to happen here.
+ */
+export async function signInWithPassword(login: string, password: string): Promise<PasswordSignInResult> {
+  const { error } = await requireSupabase().auth.signInWithPassword({
+    email: loginToEmail(login),
+    password
+  });
+  if (!error) return 'ok';
+  console.error('[PAWTX] Password sign-in failed', error);
+  if (error.status === 429) return 'rate_limited';
+  // Supabase answers 400 "Invalid login credentials" for both an unknown login
+  // and a wrong password, and that is the right thing to tell the person.
+  if (error.status === 400) return 'wrong';
+  return 'network';
+}
+
+/** The signed-in person changes their own password. */
+export async function changeMyPassword(password: string): Promise<void> {
+  const { error } = await requireSupabase().auth.updateUser({ password });
   if (error) throw error;
 }
 
@@ -197,6 +237,44 @@ export async function updateRamadanEvent(id: string, input: RamadanEventInput): 
 export async function deleteRamadanEvent(id: string): Promise<void> {
   const { error } = await requireSupabase().from('ramadan_calendar_events').delete().eq('id', id);
   if (error) throw error;
+}
+
+/** Staff write whom this volunteer should invite. Only that column may change. */
+export async function saveRamadanInviteNote(id: string, note: string | null): Promise<void> {
+  const { error } = await requireSupabase()
+    .from('ramadan_reservations')
+    .update({ invite_note: note })
+    .eq('id', id);
+  if (error) throw error;
+}
+
+/**
+ * Creates a password account (admin only, through the
+ * ramadan-volunteer-account Edge Function, which also puts it on the access
+ * list), or sets a new password on one. Throws an Error carrying the
+ * function's own plain-English message.
+ */
+async function callAccountFunction(body: Record<string, string>): Promise<{ email: string }> {
+  const { data, error } = await requireSupabase().functions.invoke('ramadan-volunteer-account', { body });
+  if (error) {
+    let message = 'The account could not be changed.';
+    try {
+      const detail = await (error as { context?: Response }).context?.json();
+      if (detail?.error) message = detail.error;
+    } catch {
+      // keep the generic message
+    }
+    throw new Error(message);
+  }
+  return data as { email: string };
+}
+
+export function createVolunteerAccount(fullName: string, login: string, password: string) {
+  return callAccountFunction({ action: 'create', fullName, login, password });
+}
+
+export function setVolunteerPassword(login: string, password: string) {
+  return callAccountFunction({ action: 'set_password', login, password });
 }
 
 export interface AdminRamadanReservation extends RamadanReservation {

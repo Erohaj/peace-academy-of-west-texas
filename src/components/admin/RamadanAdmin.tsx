@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertCircle, BarChart3, CalendarDays, CheckCircle2, ListChecks, Pencil, Plus, Settings, ShieldCheck, Trash2, UserPlus } from 'lucide-react';
+import { AlertCircle, BarChart3, CalendarDays, CheckCircle2, KeyRound, ListChecks, Pencil, Plus, Settings, ShieldCheck, Trash2, UserPlus } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import { reportError } from '../../lib/api/errors';
 import {
@@ -7,6 +7,7 @@ import {
   ApprovedVolunteer,
   cancelRamadanReservation,
   createRamadanEvent,
+  createVolunteerAccount,
   deleteRamadanAccess,
   deleteRamadanEvent,
   fetchAllRamadanReservations,
@@ -17,12 +18,15 @@ import {
   RamadanEventInput,
   saveRamadanAccess,
   saveRamadanDay,
+  saveRamadanInviteNote,
+  setVolunteerPassword,
   updateRamadanEvent,
   updateRamadanSettings
 } from '../../lib/api/ramadan';
 import {
   addDays,
   daysBetween,
+  emailToLogin,
   dayInfo,
   formatIsoDate,
   indexRamadanData,
@@ -123,8 +127,9 @@ export const RamadanAdmin: React.FC = () => {
       <div className="bg-aged-paper rounded-2xl p-6 border border-warm-taupe">
         <h2 className="text-xl font-serif font-bold">Ramadan Volunteer Calendar</h2>
         <p className="text-xs text-charcoal mt-1">
-          Volunteers see this at pawtx.org/#ramadan. All dates are Odessa (America/Chicago) dates.
-          Guest names are never collected; volunteers only reserve their evening.
+          Volunteers sign in at pawtx.org/#ramadan with the login and password you make for them (Volunteer
+          access tab), choose how many guests they will invite, and reserve evenings. You then write on each
+          reservation whom to invite (Overview tab). All dates are Odessa (America/Chicago) dates.
         </p>
         <div className="flex flex-wrap gap-2 mt-4">
           {tabs.map(({ id, label, icon: Icon }) => (
@@ -206,10 +211,7 @@ const OverviewTab: React.FC<{ data: RamadanData; reservations: AdminRamadanReser
       if ((reservedByDay.get(iso) ?? 0) >= info.slots.length) fullDays++;
     }
 
-    const guestsReserved = reservations.reduce((sum, r) => {
-      const layout = slotLayout(data.settings, index.overrides.get(r.day));
-      return sum + (layout[r.slot - 1] ?? 0);
-    }, 0);
+    const guestsReserved = reservations.reduce((sum, r) => sum + r.guests, 0);
 
     return {
       openDays,
@@ -230,7 +232,7 @@ const OverviewTab: React.FC<{ data: RamadanData; reservations: AdminRamadanReser
 
   const cards: [string, string | number][] = [
     ['Slots reserved', `${stats.reserved} of ${stats.slots}`],
-    ['Guests covered', `${stats.guestsReserved} of ${stats.capacity}`],
+    ['Guests volunteers will invite', `${stats.guestsReserved} of up to ${stats.capacity}`],
     ['Volunteers with a slot', stats.volunteers],
     ['Open days', stats.openDays],
     ['Full days', stats.fullDays]
@@ -256,7 +258,7 @@ const OverviewTab: React.FC<{ data: RamadanData; reservations: AdminRamadanReser
               <th className="px-4 py-3">Guests</th>
               <th className="px-4 py-3">Volunteer</th>
               <th className="px-4 py-3">Contact</th>
-              <th className="px-4 py-3">Reserved</th>
+              <th className="px-4 py-3">Whom to invite</th>
               <th className="px-4 py-3" />
             </tr>
           </thead>
@@ -268,21 +270,24 @@ const OverviewTab: React.FC<{ data: RamadanData; reservations: AdminRamadanReser
             )}
             {reservations.map((r) => {
               const n = ramadanDayNumber(data.settings, r.day);
-              const guests = slotLayout(data.settings, index.overrides.get(r.day))[r.slot - 1];
+              const capacity = slotLayout(data.settings, index.overrides.get(r.day))[r.slot - 1];
               return (
                 <tr key={r.id}>
                   <td className="px-4 py-3 whitespace-nowrap">
                     {n ? <span className="font-bold text-ramadan-green">Day {n}</span> : null} {dateLabel(r.day)}
                   </td>
                   <td className="px-4 py-3">{r.slot}</td>
-                  <td className="px-4 py-3">{guests ?? '—'}</td>
+                  <td className="px-4 py-3 whitespace-nowrap">
+                    {r.guests}
+                    {capacity ? <span className="text-xs text-charcoal"> / {capacity}</span> : null}
+                  </td>
                   <td className="px-4 py-3">{r.fullName || '—'}</td>
                   <td className="px-4 py-3 text-xs">
-                    {r.email && <div>{r.email}</div>}
+                    {r.email && <div>{emailToLogin(r.email)}</div>}
                     {r.phone && <div className="text-charcoal">{r.phone}</div>}
                   </td>
-                  <td className="px-4 py-3 text-xs text-charcoal whitespace-nowrap">
-                    {new Date(r.createdAt).toLocaleDateString('en-US', { timeZone: 'America/Chicago', month: 'short', day: 'numeric' })}
+                  <td className="px-4 py-3 min-w-[220px]">
+                    <InviteNoteEditor reservation={r} run={run} />
                   </td>
                   <td className="px-4 py-3 text-right">
                     <button
@@ -299,6 +304,39 @@ const OverviewTab: React.FC<{ data: RamadanData; reservations: AdminRamadanReser
           </tbody>
         </table>
       </div>
+    </div>
+  );
+};
+
+/** Whom this volunteer should invite. The volunteer sees it under My reservations. */
+const InviteNoteEditor: React.FC<{ reservation: AdminRamadanReservation; run: Run }> = ({ reservation, run }) => {
+  const [value, setValue] = useState(reservation.inviteNote ?? '');
+  useEffect(() => setValue(reservation.inviteNote ?? ''), [reservation.inviteNote]);
+  const changed = value.trim() !== (reservation.inviteNote ?? '');
+  return (
+    <div className="space-y-1">
+      <textarea
+        rows={2}
+        maxLength={2000}
+        className="pawtx-field text-xs"
+        placeholder="e.g. The Karimov family, 4 people, phone 432-…"
+        value={value}
+        onChange={(e) => setValue(e.target.value)}
+      />
+      {changed && (
+        <button
+          type="button"
+          onClick={() =>
+            void run(
+              () => saveRamadanInviteNote(reservation.id, value.trim() || null),
+              `Saved whom ${reservation.fullName || 'the volunteer'} should invite on ${dateLabel(reservation.day)}. They can see it now.`
+            )
+          }
+          className="text-xs font-bold text-ramadan-navy hover:underline cursor-pointer"
+        >
+          Save
+        </button>
+      )}
     </div>
   );
 };
@@ -709,6 +747,10 @@ const AccessTab: React.FC<{ run: Run }> = ({ run }) => {
   const [email, setEmail] = useState('');
   const [note, setNote] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [account, setAccount] = useState({ fullName: '', login: '', password: '' });
+  const [created, setCreated] = useState<{ login: string; password: string } | null>(null);
+  const [passwordFor, setPasswordFor] = useState<string | null>(null);
+  const [newPassword, setNewPassword] = useState('');
 
   const load = useCallback(async () => {
     try {
@@ -744,15 +786,74 @@ const AccessTab: React.FC<{ run: Run }> = ({ run }) => {
     void act(() => saveRamadanAccess(address, true, note.trim() || null), `${address} can now open the calendar once they sign in with that address.`);
   };
 
+  const createAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setCreated(null);
+    const login = account.login.trim().toLowerCase();
+    const ok = await run(
+      () => createVolunteerAccount(account.fullName.trim(), login, account.password).then(() => undefined),
+      `Account made for ${account.fullName.trim()}. Give them the login and password below.`
+    );
+    if (ok) {
+      setCreated({ login, password: account.password });
+      setAccount({ fullName: '', login: '', password: '' });
+    }
+    await load();
+  };
+
+  const savePassword = async (login: string) => {
+    const ok = await run(
+      () => setVolunteerPassword(login, newPassword).then(() => undefined),
+      `New password set for ${login}. Give it to them; it is not sent anywhere.`
+    );
+    if (ok) {
+      setPasswordFor(null);
+      setNewPassword('');
+    }
+  };
+
   return (
     <div className="space-y-6">
       {error && <p className="text-sm text-red-700">{error}</p>}
 
+      <form onSubmit={createAccount} className="bg-white rounded-2xl border border-warm-taupe p-6 space-y-3">
+        <h3 className="font-bold text-sm flex items-center gap-2"><KeyRound className="w-4 h-4" /> Make a volunteer login</h3>
+        <p className="text-xs text-charcoal">
+          Volunteers sign in to the calendar with a login and password. Nothing is emailed: you give them these
+          yourself. The login can be a simple username (letters, digits, dots, dashes) or their email address.
+        </p>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <input required className="pawtx-field" placeholder="Full name" maxLength={120} value={account.fullName}
+            onChange={(e) => setAccount({ ...account, fullName: e.target.value })} />
+          <input required className="pawtx-field" placeholder="Login, e.g. aisha.k" autoCapitalize="none" spellCheck={false}
+            value={account.login} onChange={(e) => setAccount({ ...account, login: e.target.value })} />
+          <div className="flex gap-2">
+            <input required minLength={8} maxLength={72} className="pawtx-field" placeholder="Password (8+ characters)"
+              value={account.password} onChange={(e) => setAccount({ ...account, password: e.target.value })} />
+            <button type="button" onClick={() => setAccount({ ...account, password: makePassword() })}
+              className="shrink-0 px-3 rounded-lg border border-warm-taupe text-xs font-bold cursor-pointer hover:bg-parchment">
+              Make one
+            </button>
+          </div>
+        </div>
+        <button type="submit" className="bg-ramadan-navy hover:bg-ramadan-navy-deep text-white px-5 py-2 rounded-full text-xs font-bold uppercase tracking-widest cursor-pointer">
+          Make login
+        </button>
+        {created && (
+          <div className="rounded-xl bg-ramadan-green-soft border border-ramadan-green/30 p-4 text-sm">
+            <div>Login: <strong className="font-mono">{created.login}</strong></div>
+            <div>Password: <strong className="font-mono">{created.password}</strong></div>
+            <div className="text-xs text-charcoal mt-1">Shown once. They sign in at pawtx.org/#ramadan and can change the password there.</div>
+          </div>
+        )}
+      </form>
+
       <form onSubmit={add} className="bg-white rounded-2xl border border-warm-taupe p-6 space-y-3">
         <h3 className="font-bold text-sm flex items-center gap-2"><UserPlus className="w-4 h-4" /> Give someone access</h3>
         <p className="text-xs text-charcoal">
-          Admins and volunteers with an approved application are let in automatically. Add anyone else by the email
-          address they sign in with.
+          Logins made above are added here automatically. Admins and volunteers with an approved application are let
+          in too. You can also let in an existing account by the email address it signs in with.
         </p>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <input type="email" required className="pawtx-field" placeholder="name@example.com" value={email} onChange={(e) => setEmail(e.target.value)} />
@@ -771,7 +872,7 @@ const AccessTab: React.FC<{ run: Run }> = ({ run }) => {
           <ul className="divide-y divide-warm-taupe">
             {entries.map((entry) => (
               <li key={entry.email} className="py-2 flex flex-wrap items-center gap-3 text-sm">
-                <span className="flex-1 min-w-0 break-all">{entry.email}</span>
+                <span className="flex-1 min-w-0 break-all">{emailToLogin(entry.email)}</span>
                 {entry.note && <span className="text-xs text-charcoal">{entry.note}</span>}
                 <span className={`text-xs font-bold ${entry.allowed ? 'text-ramadan-green' : 'text-red-700'}`}>
                   {entry.allowed ? 'Allowed' : 'Blocked'}
@@ -785,11 +886,48 @@ const AccessTab: React.FC<{ run: Run }> = ({ run }) => {
                 </button>
                 <button
                   type="button"
+                  onClick={() => {
+                    setPasswordFor(passwordFor === entry.email ? null : entry.email);
+                    setNewPassword('');
+                  }}
+                  className="text-xs font-bold text-ramadan-navy hover:underline cursor-pointer"
+                >
+                  New password
+                </button>
+                <button
+                  type="button"
                   onClick={() => void act(() => deleteRamadanAccess(entry.email), `${entry.email} removed from the list.`)}
                   className="text-xs font-bold text-red-700 hover:underline cursor-pointer"
                 >
                   Remove
                 </button>
+                {passwordFor === entry.email && (
+                  <div className="basis-full flex flex-wrap gap-2 pt-2">
+                    <input
+                      minLength={8}
+                      maxLength={72}
+                      className="pawtx-field flex-1 min-w-[180px]"
+                      placeholder="New password (8+ characters)"
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                    />
+                    <button type="button" onClick={() => setNewPassword(makePassword())}
+                      className="px-3 rounded-lg border border-warm-taupe text-xs font-bold cursor-pointer hover:bg-parchment">
+                      Make one
+                    </button>
+                    <button
+                      type="button"
+                      disabled={newPassword.length < 8}
+                      onClick={() => void savePassword(emailToLogin(entry.email))}
+                      className="bg-ramadan-navy text-white px-4 py-2 rounded-full text-xs font-bold uppercase tracking-wider cursor-pointer disabled:opacity-50"
+                    >
+                      Set password
+                    </button>
+                    {newPassword.length >= 8 && (
+                      <span className="basis-full text-xs text-charcoal">Give them this password: <strong className="font-mono">{newPassword}</strong></span>
+                    )}
+                  </div>
+                )}
               </li>
             ))}
           </ul>
@@ -835,3 +973,14 @@ const AccessTab: React.FC<{ run: Run }> = ({ run }) => {
     </div>
   );
 };
+
+/**
+ * A password an admin can read out or text: 10 characters from an alphabet
+ * without look-alikes (no 0/O, 1/l/I), drawn with the browser's CSPRNG.
+ */
+function makePassword(): string {
+  const alphabet = 'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const bytes = new Uint32Array(10);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join('');
+}

@@ -51,6 +51,10 @@ export interface RamadanReservation {
   id: string;
   day: string;
   slot: number;
+  /** How many guests the volunteer chose to invite. */
+  guests: number;
+  /** What PAWTX wrote about whom to invite; null until they have. */
+  inviteNote: string | null;
   createdAt: string;
 }
 
@@ -67,6 +71,7 @@ export type SlotState = 'available' | 'taken' | 'mine';
 
 export interface DaySlot {
   slot: number;
+  /** The most guests this slot may have. The volunteer picks up to this. */
   guests: number;
   state: SlotState;
 }
@@ -96,6 +101,30 @@ export interface DayInfo {
   /** Whether a volunteer may open the day and reserve a slot. */
   selectable: boolean;
   myReservation: RamadanReservation | null;
+}
+
+// ---------------------------------------------------------------------------
+// Logins
+// ---------------------------------------------------------------------------
+
+/**
+ * Password accounts made by an admin may have a plain username rather than an
+ * email address. Supabase Auth needs an address, so a username is stored as
+ * <username>@volunteers.pawtx.org — an address nothing is ever sent to (the
+ * account is created confirmed). The ramadan-volunteer-account Edge Function
+ * applies the same rule when it creates the account; the two must agree.
+ */
+export const VOLUNTEER_LOGIN_DOMAIN = 'volunteers.pawtx.org';
+
+export function loginToEmail(login: string): string {
+  const value = login.trim().toLowerCase();
+  return value.includes('@') ? value : `${value}@${VOLUNTEER_LOGIN_DOMAIN}`;
+}
+
+/** The login as a person would type it: the username for a username account. */
+export function emailToLogin(email: string): string {
+  const suffix = `@${VOLUNTEER_LOGIN_DOMAIN}`;
+  return email.endsWith(suffix) ? email.slice(0, -suffix.length) : email;
 }
 
 // ---------------------------------------------------------------------------

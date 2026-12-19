@@ -358,6 +358,7 @@ export type ActionError =
   | 'ramadan_cancel_closed'
   | 'ramadan_reservations_in_the_way'
   | 'ramadan_reservation_not_found'
+  | 'ramadan_invalid_guest_count'
   | 'not_configured'
   | 'unauthenticated'
   | 'rate_limited'

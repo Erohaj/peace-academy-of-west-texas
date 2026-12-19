@@ -351,6 +351,13 @@ expected(ord, name, want, got) as (
         and privilege_type in ('INSERT', 'UPDATE', 'DELETE')
         and grantee in ('anon', 'authenticated'))
   union all
+  -- В брони админ правит ровно одно поле — кого пригласить. День, слот и
+  -- число гостей задним числом не меняются: иначе бронь обходит проверки.
+  select 42, 'В брони правится только «кого пригласить»', '1',
+    (select count(*) from information_schema.column_privileges
+      where table_schema = 'public' and table_name = 'ramadan_reservations'
+        and privilege_type = 'UPDATE' and grantee = 'authenticated')
+  union all
   -- Посетитель без входа не должен мочь вызвать ни одну из функций календаря.
   -- В PostgreSQL новая функция по умолчанию доступна PUBLIC, так что право
   -- снимается явно.

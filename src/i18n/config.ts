@@ -496,9 +496,9 @@ const resources = {
         rulesHeading: "Guest invitation rules",
         rules: {
           onePerDay: "You can reserve one slot per day.",
-          slotSize: "Each slot shows how many guests it is for. It can differ from day to day.",
+          slotSize: "You choose how many guests to invite, up to what the slot allows. Slot sizes can differ from day to day.",
           eventDays: "Days with a PAWTX event or marked not available cannot be reserved.",
-          noGuestInfo: "You are only offering your evening. PAWTX will contact you about whom to invite."
+          noGuestInfo: "After you reserve, PAWTX writes whom to invite. You will see it under My reservations."
         },
         myHeading: "My reservations",
         myEmpty: "You have no reservations yet. Pick a green day to reserve a slot.",
@@ -519,9 +519,45 @@ const resources = {
         },
         confirmed: {
           title: "Your slot is reserved",
-          text: "{{date}}, slot {{slot}}, for {{guests}}. PAWTX will contact you about whom to invite."
+          text: "{{date}}, slot {{slot}}, {{guests}}. PAWTX will write under My reservations whom to invite."
         },
         cancelled: "Your reservation was cancelled.",
+        steps: {
+          guests: "1. How many guests will you invite?",
+          guestsHint: "Each slot shows the most guests it can take.",
+          dates: "2. Choose your evenings in the calendar",
+          invite: "3. PAWTX writes whom to invite. You will see it under My reservations."
+        },
+        fewer: "Fewer guests",
+        more: "More guests",
+        upTo_one: "up to {{count}} guest",
+        upTo_other: "up to {{count}} guests",
+        tooSmall: "Too small for {{count}}",
+        inviteHeading: "Whom to invite",
+        invitePending: "PAWTX will write here whom to invite.",
+        signIn: {
+          title: "Sign in to the Ramadan calendar",
+          text: "Use the login and password PAWTX gave you.",
+          login: "Login",
+          password: "Password",
+          submit: "Sign in",
+          signingIn: "Signing in…",
+          wrong: "That login or password is not right.",
+          rateLimited: "Too many tries. Please wait a few minutes and try again.",
+          error: "Could not sign in. Please try again.",
+          noAccount: "No login yet? Ask PAWTX for one."
+        },
+        signOut: "Sign out",
+        password: {
+          heading: "Change my password",
+          new: "New password",
+          repeat: "Repeat the new password",
+          save: "Save password",
+          saved: "Your password was changed.",
+          tooShort: "Use at least 8 characters.",
+          mismatch: "The two passwords are not the same.",
+          error: "The password could not be changed."
+        },
         gate: {
           signInTitle: "Sign in to see the calendar",
           signInText: "The Ramadan calendar is for PAWTX volunteers. Sign in with your email in the Volunteer Portal, then come back here.",
@@ -550,6 +586,7 @@ const resources = {
           ramadan_slot_taken: "Someone just reserved this slot. Please choose another.",
           ramadan_cancel_closed: "It is too late to cancel this reservation here. Please contact PAWTX.",
           ramadan_reservation_not_found: "This reservation no longer exists.",
+          ramadan_invalid_guest_count: "This slot cannot take that many guests. Choose fewer.",
           unauthenticated: "Please sign in again.",
           generic: "Something went wrong. Please try again."
         }
@@ -1021,9 +1058,9 @@ const resources = {
         rulesHeading: "Reglas para invitar huéspedes",
         rules: {
           onePerDay: "Puedes reservar un turno por día.",
-          slotSize: "Cada turno indica para cuántos invitados es. Puede variar de un día a otro.",
+          slotSize: "Tú eliges cuántos invitados recibir, hasta lo que permite el turno. El tamaño puede variar de un día a otro.",
           eventDays: "Los días con un evento de PAWTX o marcados como no disponibles no se pueden reservar.",
-          noGuestInfo: "Solo ofreces tu noche. PAWTX se pondrá en contacto contigo sobre a quién invitar."
+          noGuestInfo: "Después de reservar, PAWTX escribe a quién invitar. Lo verás en Mis reservas."
         },
         myHeading: "Mis reservas",
         myEmpty: "Aún no tienes reservas. Elige un día verde para reservar un turno.",
@@ -1044,9 +1081,45 @@ const resources = {
         },
         confirmed: {
           title: "Tu turno está reservado",
-          text: "{{date}}, turno {{slot}}, para {{guests}}. PAWTX se pondrá en contacto contigo sobre a quién invitar."
+          text: "{{date}}, turno {{slot}}, {{guests}}. PAWTX escribirá en Mis reservas a quién invitar."
         },
         cancelled: "Tu reserva fue cancelada.",
+        steps: {
+          guests: "1. ¿Cuántos invitados vas a recibir?",
+          guestsHint: "Cada turno indica cuántos invitados admite como máximo.",
+          dates: "2. Elige tus noches en el calendario",
+          invite: "3. PAWTX escribe a quién invitar. Lo verás en Mis reservas."
+        },
+        fewer: "Menos invitados",
+        more: "Más invitados",
+        upTo_one: "hasta {{count}} invitado",
+        upTo_other: "hasta {{count}} invitados",
+        tooSmall: "No alcanza para {{count}}",
+        inviteHeading: "A quién invitar",
+        invitePending: "PAWTX escribirá aquí a quién invitar.",
+        signIn: {
+          title: "Inicia sesión en el calendario de Ramadán",
+          text: "Usa el usuario y la contraseña que te dio PAWTX.",
+          login: "Usuario",
+          password: "Contraseña",
+          submit: "Entrar",
+          signingIn: "Entrando…",
+          wrong: "El usuario o la contraseña no son correctos.",
+          rateLimited: "Demasiados intentos. Espera unos minutos e inténtalo de nuevo.",
+          error: "No se pudo iniciar sesión. Inténtalo de nuevo.",
+          noAccount: "¿Aún no tienes usuario? Pídelo a PAWTX."
+        },
+        signOut: "Cerrar sesión",
+        password: {
+          heading: "Cambiar mi contraseña",
+          new: "Nueva contraseña",
+          repeat: "Repite la nueva contraseña",
+          save: "Guardar contraseña",
+          saved: "Tu contraseña se cambió.",
+          tooShort: "Usa al menos 8 caracteres.",
+          mismatch: "Las dos contraseñas no son iguales.",
+          error: "No se pudo cambiar la contraseña."
+        },
         gate: {
           signInTitle: "Inicia sesión para ver el calendario",
           signInText: "El calendario de Ramadán es para voluntarios de PAWTX. Inicia sesión con tu correo en el Portal de Voluntarios y vuelve aquí.",
@@ -1075,6 +1148,7 @@ const resources = {
           ramadan_slot_taken: "Alguien acaba de reservar este turno. Elige otro, por favor.",
           ramadan_cancel_closed: "Ya es tarde para cancelar esta reserva aquí. Comunícate con PAWTX.",
           ramadan_reservation_not_found: "Esta reserva ya no existe.",
+          ramadan_invalid_guest_count: "Este turno no admite tantos invitados. Elige menos.",
           unauthenticated: "Vuelve a iniciar sesión, por favor.",
           generic: "Algo salió mal. Inténtalo de nuevo."
         }

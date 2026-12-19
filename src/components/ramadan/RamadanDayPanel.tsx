@@ -2,6 +2,7 @@ import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { CheckCircle2, Loader2, UserCheck, Users, X } from 'lucide-react';
 import { ModalShell } from '../ModalShell';
+import { GuestCountPicker } from './GuestCountPicker';
 import { canCancel, cancelDeadline, DayInfo, formatIsoDate, RamadanSettings } from '../../lib/ramadan';
 
 interface RamadanDayPanelProps {
@@ -9,6 +10,9 @@ interface RamadanDayPanelProps {
   settings: RamadanSettings;
   language: 'en' | 'es';
   busy: boolean;
+  /** How many guests the volunteer said they will invite (step 1). */
+  guestCount: number;
+  onGuestCountChange: (n: number) => void;
   message: { kind: 'success' | 'error'; text: string } | null;
   onReserve: (slot: number) => void;
   onCancel: (reservationId: string) => void;
@@ -25,6 +29,8 @@ export const RamadanDayPanel: React.FC<RamadanDayPanelProps> = ({
   settings,
   language,
   busy,
+  guestCount,
+  onGuestCountChange,
   message,
   onReserve,
   onCancel,
@@ -92,6 +98,13 @@ export const RamadanDayPanel: React.FC<RamadanDayPanelProps> = ({
           </div>
         )}
 
+        {!mine && (
+          <div className="rounded-xl bg-porcelain border border-warm-taupe p-3">
+            <div className="text-xs font-bold text-charcoal mb-2">{t('ramadan.steps.guests')}</div>
+            <GuestCountPicker value={guestCount} onChange={onGuestCountChange} disabled={busy} />
+          </div>
+        )}
+
         <h3 className="text-xs font-bold uppercase tracking-wider text-charcoal">{t('ramadan.panel.slotsHeading')}</h3>
         <ul className="space-y-2">
           {day.slots.map((s) => (
@@ -109,7 +122,9 @@ export const RamadanDayPanel: React.FC<RamadanDayPanelProps> = ({
                 <div className="font-bold text-sm text-graphite">{t('ramadan.slotLabel', { n: s.slot })}</div>
                 <div className="text-xs text-charcoal flex items-center gap-1 mt-0.5">
                   <Users className="w-3.5 h-3.5" />
-                  {t('ramadan.guests', { count: s.guests })}
+                  {s.state === 'mine' && mine
+                    ? t('ramadan.guests', { count: mine.guests })
+                    : t('ramadan.upTo', { count: s.guests })}
                 </div>
               </div>
               {s.state === 'mine' ? (
@@ -119,7 +134,11 @@ export const RamadanDayPanel: React.FC<RamadanDayPanelProps> = ({
                 </span>
               ) : s.state === 'taken' ? (
                 <span className="text-xs font-bold text-gray-500">{t('ramadan.status.taken')}</span>
-              ) : mine ? null : (
+              ) : mine ? null : guestCount > s.guests ? (
+                <span className="text-xs font-semibold text-charcoal text-right">
+                  {t('ramadan.tooSmall', { count: guestCount })}
+                </span>
+              ) : (
                 <button
                   type="button"
                   disabled={busy}
@@ -149,6 +168,13 @@ export const RamadanDayPanel: React.FC<RamadanDayPanelProps> = ({
                 {busy ? t('ramadan.panel.cancelling') : t('ramadan.panel.cancel')}
               </button>
             )}
+          </div>
+        )}
+
+        {mine && (
+          <div className="rounded-xl border border-ramadan-mine/30 bg-blue-50 p-4 text-sm">
+            <div className="font-bold text-ramadan-mine">{t('ramadan.inviteHeading')}</div>
+            <p className="mt-1 whitespace-pre-line">{mine.inviteNote || t('ramadan.invitePending')}</p>
           </div>
         )}
 

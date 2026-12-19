@@ -1,10 +1,11 @@
 -- PAWTX — Ramadan volunteer calendar.
 --
--- During Ramadan, volunteers offer to host iftar guests. A volunteer does not
--- say whom they will host; they reserve an evening ("slot 1 on day 5, ten
--- guests") and PAWTX staff later tell them whom to invite. So nothing here
--- holds a guest's name or any detail about a guest, and nothing should be
--- added that does: the only person in a reservation is the volunteer.
+-- During Ramadan, volunteers offer to host iftar guests. A volunteer first
+-- says how many guests they will invite, then picks the evenings ("slot 1 on
+-- day 5, six guests"), and PAWTX staff then write on each reservation whom to
+-- invite. The volunteer never enters anything about a guest; the only guest
+-- details here are the ones staff write in invite_note, which only staff and
+-- that volunteer can read.
 --
 -- Five tables:
 --   ramadan_settings        one row: the season's dates and the defaults
@@ -33,7 +34,9 @@
 -- ---------------------------------------------------------------------------
 
 -- A slot layout is an array of guest counts, one entry per slot: '{10,10}' is
--- two slots of ten guests, '{5,8}' a slot of five and one of eight. Keeping the
+-- two slots of up to ten guests, '{5,8}' a slot of up to five and one of up to
+-- eight. Each number is the most guests that slot may have; the volunteer
+-- chooses how many, up to it. Keeping the
 -- count of slots and their sizes in one value means the two can never
 -- disagree. One to ten slots, one to two hundred guests each.
 create or replace function public.ramadan_valid_slot_guests(p_guests integer[])
@@ -134,7 +137,14 @@ create table if not exists public.ramadan_reservations (
   day        date not null,
   slot       integer not null check (slot between 1 and 10),
   user_id    uuid not null references public.profiles (id) on delete cascade,
+  -- How many guests the volunteer will invite, chosen by them, at most the
+  -- slot's size. Checked against the layout by reserve_ramadan_slot().
+  guests     integer not null check (guests between 1 and 200),
+  -- Written by staff after the reservation: whom this volunteer should
+  -- invite. Readable by staff and by this volunteer, nobody else.
+  invite_note text check (invite_note is null or length(invite_note) <= 2000),
   created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
 
   -- These two are what make a double booking impossible, whatever happens in
   -- the function above them: one volunteer per slot, one slot per volunteer
@@ -147,7 +157,12 @@ create index if not exists ramadan_reservations_user_idx
   on public.ramadan_reservations (user_id, day);
 
 comment on table public.ramadan_reservations is
-  'A volunteer holding one Ramadan guest-invitation slot. Holds no guest information by design. Written only by reserve_ramadan_slot() and removed only by cancel_ramadan_reservation().';
+  'A volunteer holding one Ramadan guest-invitation slot, with the number of guests they chose and the staff note on whom to invite. Created only by reserve_ramadan_slot(), removed only by cancel_ramadan_reservation(); staff may edit invite_note and nothing else.';
+
+drop trigger if exists ramadan_reservations_touch_updated_at on public.ramadan_reservations;
+create trigger ramadan_reservations_touch_updated_at
+  before update on public.ramadan_reservations
+  for each row execute function public.touch_updated_at();
 
 -- ---------------------------------------------------------------------------
 -- ramadan_access — the calendar's guest list.
@@ -259,11 +274,12 @@ begin
       select 1 from public.ramadan_reservations r
         left join public.ramadan_days d on d.day = r.day
        where d.slot_guests is null
-         and r.slot > array_length(new.default_slot_guests, 1)
+         and (r.slot > array_length(new.default_slot_guests, 1)
+              or r.guests > new.default_slot_guests[r.slot])
     ) then
       raise exception 'reservations_in_the_way'
         using errcode = 'PA030',
-              detail = 'Some reservations use a slot the new default removes.';
+              detail = 'Some reservations use a slot, or more guests, than the new default allows.';
     end if;
 
     new.updated_at := now();
@@ -282,7 +298,8 @@ begin
       perform pg_advisory_xact_lock(hashtext('pawtx.ramadan.day'), old.day - date '2000-01-01');
       if exists (
         select 1 from public.ramadan_reservations r
-         where r.day = old.day and r.slot > coalesce(array_length(v_default, 1), 0)
+         where r.day = old.day
+           and (r.slot > coalesce(array_length(v_default, 1), 0) or r.guests > v_default[r.slot])
       ) then
         raise exception 'reservations_in_the_way'
           using errcode = 'PA030',
@@ -307,11 +324,12 @@ begin
     if exists (
       select 1 from public.ramadan_reservations r
        where r.day = new.day
-         and r.slot > coalesce(array_length(coalesce(new.slot_guests, v_default), 1), 0)
+         and (r.slot > coalesce(array_length(coalesce(new.slot_guests, v_default), 1), 0)
+              or r.guests > (coalesce(new.slot_guests, v_default))[r.slot])
     ) then
       raise exception 'reservations_in_the_way'
         using errcode = 'PA030',
-              detail = 'Reservations on this date use a slot the new layout removes.';
+              detail = 'Reservations on this date use a slot, or more guests, than the new layout allows.';
     end if;
 
     new.updated_at := now();
@@ -416,8 +434,20 @@ create policy "ramadan_reservations: read own"
   to authenticated
   using (user_id = auth.uid() or public.is_admin());
 
--- No write path but the two functions: they lock, check and write together.
+-- Creating and removing go through the two functions alone: they lock, check
+-- and write together. Staff edit one column, the note on whom to invite —
+-- table-wide UPDATE is taken away and that column given back, so not even an
+-- admin can move a reservation to another evening or change the guest count
+-- behind the checks.
 revoke insert, update, delete on public.ramadan_reservations from anon, authenticated;
+grant update (invite_note) on public.ramadan_reservations to authenticated;
+
+drop policy if exists "ramadan_reservations: admins write the invite note" on public.ramadan_reservations;
+create policy "ramadan_reservations: admins write the invite note"
+  on public.ramadan_reservations for update
+  to authenticated
+  using (public.is_admin())
+  with check (public.is_admin());
 
 drop policy if exists "ramadan_access: admins manage" on public.ramadan_access;
 create policy "ramadan_access: admins manage"
@@ -474,7 +504,7 @@ comment on function public.ramadan_reservation_map(date, date) is
 -- reserve_ramadan_slot — the only way in.
 -- ---------------------------------------------------------------------------
 
-create or replace function public.reserve_ramadan_slot(p_day date, p_slot integer)
+create or replace function public.reserve_ramadan_slot(p_day date, p_slot integer, p_guests integer)
 returns public.ramadan_reservations
 language plpgsql
 security definer
@@ -498,6 +528,10 @@ begin
 
   if p_day is null or p_slot is null then
     raise exception 'invalid_slot' using errcode = 'PA026';
+  end if;
+
+  if p_guests is null or p_guests < 1 then
+    raise exception 'invalid_guest_count' using errcode = 'PA032';
   end if;
 
   -- Shared on the season (a settings change waits for us, other bookings do
@@ -534,6 +568,11 @@ begin
     raise exception 'invalid_slot' using errcode = 'PA026';
   end if;
 
+  -- The volunteer chooses how many to invite, up to what the slot holds.
+  if p_guests > v_layout[p_slot] then
+    raise exception 'invalid_guest_count' using errcode = 'PA032';
+  end if;
+
   -- Asked before "is the slot taken", so somebody who already holds slot 1
   -- and clicks slot 2 is told the rule rather than that slot 2 is free.
   if exists (
@@ -550,8 +589,8 @@ begin
   end if;
 
   begin
-    insert into public.ramadan_reservations (day, slot, user_id)
-    values (p_day, p_slot, auth.uid())
+    insert into public.ramadan_reservations (day, slot, user_id, guests)
+    values (p_day, p_slot, auth.uid(), p_guests)
     returning * into v_row;
   exception when unique_violation then
     get stacked diagnostics v_constraint = constraint_name;
@@ -565,8 +604,8 @@ begin
 end;
 $$;
 
-comment on function public.reserve_ramadan_slot(date, integer) is
-  'Reserves one Ramadan guest-invitation slot for the caller. Locks the evening, then checks access, dates, closed days, events, the slot layout and both one-per rules. Raises PA020-PA028 (see src/lib/api/errors.ts).';
+comment on function public.reserve_ramadan_slot(date, integer, integer) is
+  'Reserves one Ramadan guest-invitation slot for the caller, for the number of guests they chose. Locks the evening, then checks access, dates, closed days, events, the slot layout, the guest count and both one-per rules. Raises PA020-PA028 and PA032 (see src/lib/api/errors.ts).';
 
 -- ---------------------------------------------------------------------------
 -- cancel_ramadan_reservation
@@ -623,13 +662,13 @@ comment on function public.cancel_ramadan_reservation(uuid) is
 
 revoke all on function public.has_ramadan_access() from public, anon;
 revoke all on function public.ramadan_reservation_map(date, date) from public, anon;
-revoke all on function public.reserve_ramadan_slot(date, integer) from public, anon;
+revoke all on function public.reserve_ramadan_slot(date, integer, integer) from public, anon;
 revoke all on function public.cancel_ramadan_reservation(uuid) from public, anon;
 revoke all on function public.ramadan_guard_reservations() from public, anon, authenticated;
 
 grant execute on function public.has_ramadan_access() to authenticated;
 grant execute on function public.ramadan_reservation_map(date, date) to authenticated;
-grant execute on function public.reserve_ramadan_slot(date, integer) to authenticated;
+grant execute on function public.reserve_ramadan_slot(date, integer, integer) to authenticated;
 grant execute on function public.cancel_ramadan_reservation(uuid) to authenticated;
 
 -- ---------------------------------------------------------------------------

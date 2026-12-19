@@ -80,7 +80,7 @@ begin
   assert not public.has_ramadan_access(), 'a signed-in stranger is kept out';
   assert (select count(*) from public.ramadan_settings) = 0, 'a stranger cannot read the season';
   begin
-    perform public.reserve_ramadan_slot(date '2099-02-08', 1);
+    perform public.reserve_ramadan_slot(date '2099-02-08', 1, 4);
     raise exception 'stranger booked a slot';
   exception when sqlstate 'PA020' then null;
   end;
@@ -111,23 +111,31 @@ select pg_temp.act_as('cccccccc-0000-4000-8000-00000000000a', 'approved@ramadan.
 set local role authenticated;
 do $$
 begin
-  perform public.reserve_ramadan_slot(date '2099-02-08', 1);
+  perform public.reserve_ramadan_slot(date '2099-02-08', 1, 4);
 
-  begin perform public.reserve_ramadan_slot(date '2099-02-08', 2);
+  begin perform public.reserve_ramadan_slot(date '2099-02-08', 2, 4);
         raise exception 'two slots on one evening';
   exception when sqlstate 'PA027' then null; end;
 
-  begin perform public.reserve_ramadan_slot(date '2099-02-07', 1);
+  begin perform public.reserve_ramadan_slot(date '2099-02-07', 1, 4);
         raise exception 'booked the night before Ramadan';
   exception when sqlstate 'PA022' then null; end;
 
-  begin perform public.reserve_ramadan_slot(date '2099-03-09', 1);
+  begin perform public.reserve_ramadan_slot(date '2099-03-09', 1, 4);
         raise exception 'booked Eid as a fasting day';
   exception when sqlstate 'PA022' then null; end;
 
-  begin perform public.reserve_ramadan_slot(date '2099-02-09', 3);
+  begin perform public.reserve_ramadan_slot(date '2099-02-09', 3, 4);
         raise exception 'booked a slot the layout does not have';
   exception when sqlstate 'PA026' then null; end;
+
+  begin perform public.reserve_ramadan_slot(date '2099-02-11', 1, 11);
+        raise exception 'more guests than the slot holds';
+  exception when sqlstate 'PA032' then null; end;
+
+  begin perform public.reserve_ramadan_slot(date '2099-02-11', 1, 0);
+        raise exception 'zero guests';
+  exception when sqlstate 'PA032' then null; end;
 
   begin insert into public.ramadan_reservations (day, slot, user_id)
         values (date '2099-02-10', 1, auth.uid());
@@ -140,12 +148,12 @@ select pg_temp.act_as('cccccccc-0000-4000-8000-00000000000b', 'listed@ramadan.te
 set local role authenticated;
 do $$
 begin
-  begin perform public.reserve_ramadan_slot(date '2099-02-08', 1);
+  begin perform public.reserve_ramadan_slot(date '2099-02-08', 1, 4);
         raise exception 'took a slot somebody holds';
   exception when sqlstate 'PA028' then null; end;
 
-  perform public.reserve_ramadan_slot(date '2099-02-08', 2);
-  perform public.reserve_ramadan_slot(date '2099-03-08', 1);
+  perform public.reserve_ramadan_slot(date '2099-02-08', 2, 4);
+  perform public.reserve_ramadan_slot(date '2099-03-08', 1, 4);
 
   assert (select count(*) from public.ramadan_reservations) = 2,
     'a volunteer reads only their own reservations';
@@ -186,6 +194,20 @@ begin
         raise exception 'default layout shrunk under a booking';
   exception when sqlstate 'PA030' then null; end;
 
+  -- Shrinking a slot below the guests a volunteer already chose is refused too.
+  begin insert into public.ramadan_days (day, slot_guests) values (date '2099-02-08', '{3,10}');
+        raise exception 'slot shrunk below its booking';
+  exception when sqlstate 'PA030' then null; end;
+
+  -- Staff write whom to invite, and that is all they may change.
+  update public.ramadan_reservations set invite_note = 'Invite the Karimov family (4)'
+   where day = date '2099-02-08' and slot = 1;
+  assert (select invite_note from public.ramadan_reservations where day = date '2099-02-08' and slot = 1)
+         = 'Invite the Karimov family (4)', 'an admin writes the invite note';
+  begin update public.ramadan_reservations set guests = 10 where day = date '2099-02-08' and slot = 1;
+        raise exception 'admin changed the guest count';
+  exception when insufficient_privilege then null; end;
+
   insert into public.ramadan_calendar_events (event_date, title) values (date '2099-02-26', 'PAWTX Program');
   insert into public.ramadan_days (day, slot_guests) values (date '2099-02-09', '{5,8,3}');
   insert into public.ramadan_days (day, unavailable, note) values (date '2099-02-12', true, 'Mosque program');
@@ -196,15 +218,23 @@ select pg_temp.act_as('cccccccc-0000-4000-8000-00000000000a', 'approved@ramadan.
 set local role authenticated;
 do $$
 begin
-  begin perform public.reserve_ramadan_slot(date '2099-02-26', 1);
+  assert (select invite_note from public.ramadan_reservations where day = date '2099-02-08')
+         = 'Invite the Karimov family (4)', 'the volunteer reads the note on their own reservation';
+  update public.ramadan_reservations set invite_note = 'changed' where day = date '2099-02-08';
+  assert (select invite_note from public.ramadan_reservations where day = date '2099-02-08')
+         = 'Invite the Karimov family (4)', 'a volunteer cannot rewrite the note';
+  assert (select guests from public.ramadan_reservations where day = date '2099-02-08') = 4,
+    'the reservation keeps the guest count the volunteer chose';
+
+  begin perform public.reserve_ramadan_slot(date '2099-02-26', 1, 4);
         raise exception 'booked an event day';
   exception when sqlstate 'PA025' then null; end;
 
-  begin perform public.reserve_ramadan_slot(date '2099-02-12', 1);
+  begin perform public.reserve_ramadan_slot(date '2099-02-12', 1, 4);
         raise exception 'booked a closed day';
   exception when sqlstate 'PA024' then null; end;
 
-  perform public.reserve_ramadan_slot(date '2099-02-09', 3);
+  perform public.reserve_ramadan_slot(date '2099-02-09', 3, 3);
 end $$;
 reset role;
 

@@ -492,11 +492,17 @@ export interface Database {
           day: string;
           slot: number;
           user_id: string;
+          guests: number;
+          invite_note: string | null;
           created_at: string;
+          updated_at: string;
         };
-        // Written only by reserve_ramadan_slot / cancel_ramadan_reservation.
+        // Created only by reserve_ramadan_slot, removed only by
+        // cancel_ramadan_reservation. Admins may write invite_note, nothing else.
         Insert: never;
-        Update: never;
+        Update: {
+          invite_note?: string | null;
+        };
         Relationships: [
           {
             foreignKeyName: 'ramadan_reservations_user_id_fkey';
@@ -1162,7 +1168,7 @@ export interface Database {
         Returns: { day: string; slot: number; mine: boolean }[];
       };
       reserve_ramadan_slot: {
-        Args: { p_day: string; p_slot: number };
+        Args: { p_day: string; p_slot: number; p_guests: number };
         Returns: Database['public']['Tables']['ramadan_reservations']['Row'];
       };
       cancel_ramadan_reservation: {

@@ -92,7 +92,7 @@ drop function if exists public.admin_add_email_contact(text, text, text);
 drop function if exists public.unsubscribe_email_contact(uuid);
 -- Календарь Рамадана. Охранная функция идёт с cascade: на ней висят
 -- триггеры трёх таблиц.
-drop function if exists public.reserve_ramadan_slot(date, integer);
+drop function if exists public.reserve_ramadan_slot(date, integer, integer);
 drop function if exists public.cancel_ramadan_reservation(uuid);
 drop function if exists public.ramadan_reservation_map(date, date);
 drop function if exists public.ramadan_guard_reservations() cascade;
