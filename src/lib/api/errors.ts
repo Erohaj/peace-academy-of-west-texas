@@ -34,6 +34,21 @@ const SQLSTATE_TO_ACTION_ERROR: Record<string, ActionError> = {
   PA013: 'shift_over',
   PA014: 'shift_full',
   PA015: 'already_registered',
+  // Raised by the Ramadan volunteer calendar's two functions,
+  // reserve_ramadan_slot() and cancel_ramadan_reservation(), and by the guard
+  // trigger on the admin tables. Each has its own message on the calendar.
+  PA020: 'ramadan_no_access',
+  PA021: 'ramadan_not_configured',
+  PA022: 'ramadan_not_a_ramadan_day',
+  PA023: 'ramadan_day_passed',
+  PA024: 'ramadan_day_unavailable',
+  PA025: 'ramadan_event_day',
+  PA026: 'ramadan_invalid_slot',
+  PA027: 'ramadan_already_reserved_day',
+  PA028: 'ramadan_slot_taken',
+  PA029: 'ramadan_cancel_closed',
+  PA030: 'ramadan_reservations_in_the_way',
+  PA031: 'ramadan_reservation_not_found',
   // A shift signup that would exceed spots_total trips the
   // shifts_not_overbooked CHECK constraint inside the sync trigger.
   '23514': 'shift_full',

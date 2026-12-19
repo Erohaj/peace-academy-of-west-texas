@@ -442,6 +442,117 @@ const resources = {
         cultural: "Cultural",
         seminars: "Seminar",
         relief: "Relief"
+      },
+      // The Ramadan volunteer calendar (#ramadan). Volunteers reserve an
+      // evening to host iftar guests; PAWTX tells them later whom to invite,
+      // which is why nothing here ever asks for a guest's name.
+      ramadan: {
+        title: "Ramadan Volunteer Calendar",
+        subtitle: "Guest invitation slots and PAWTX events",
+        season: "Ramadan {{year}}",
+        firstDay: "First fasting day",
+        lastDay: "Last fasting day",
+        eid: "Eid al-Fitr",
+        datesNote: "These dates can change with the local mosque's announcement. The calendar updates when they do.",
+        dayLabel: "Day {{n}}",
+        firstNight: "First night",
+        firstNightHint: "Ramadan begins at sunset",
+        expected: "Expected",
+        weekdays: {
+          mon: "Mon", tue: "Tue", wed: "Wed", thu: "Thu", fri: "Fri", sat: "Sat", sun: "Sun"
+        },
+        prevMonth: "Previous month",
+        nextMonth: "Next month",
+        today: "Today",
+        slotLabel: "Slot {{n}}",
+        guests_one: "{{count}} guest",
+        guests_other: "{{count}} guests",
+        slotsFree_one: "{{count}} slot available",
+        slotsFree_other: "{{count}} slots available",
+        status: {
+          available: "Available",
+          full: "FULL",
+          mine: "Your slot",
+          unavailable: "Not available",
+          event: "PAWTX event",
+          past: "Passed",
+          taken: "Reserved",
+          notSelectable: "Not selectable"
+        },
+        legend: {
+          heading: "Legend",
+          ramadan: "Ramadan day",
+          available: "Available slot",
+          mine: "Your reservation",
+          full: "Full",
+          event: "PAWTX event (not selectable)",
+          unavailable: "Not available",
+          eid: "Eid al-Fitr"
+        },
+        daysHeading: "Ramadan Days",
+        daysEmpty: "No Ramadan days in this month.",
+        eventsHeading: "PAWTX events this month",
+        eventsEmpty: "No PAWTX events this month.",
+        rulesHeading: "Guest invitation rules",
+        rules: {
+          onePerDay: "You can reserve one slot per day.",
+          slotSize: "Each slot shows how many guests it is for. It can differ from day to day.",
+          eventDays: "Days with a PAWTX event or marked not available cannot be reserved.",
+          noGuestInfo: "You are only offering your evening. PAWTX will contact you about whom to invite."
+        },
+        myHeading: "My reservations",
+        myEmpty: "You have no reservations yet. Pick a green day to reserve a slot.",
+        pickDay: "Select a day to reserve a slot",
+        panel: {
+          close: "Close",
+          slotsHeading: "Slots",
+          reserve: "Reserve",
+          reserving: "Reserving…",
+          cancel: "Cancel my reservation",
+          cancelling: "Cancelling…",
+          cancelUntil: "You can cancel until {{when}}.",
+          cancelClosed: "To change this reservation, please contact PAWTX.",
+          eventText: "This evening has a PAWTX event, so volunteer slots are closed.",
+          unavailableText: "This day is not available for reservations.",
+          pastText: "This day has passed.",
+          alreadyHaveOne: "You already have a slot on this day."
+        },
+        confirmed: {
+          title: "Your slot is reserved",
+          text: "{{date}}, slot {{slot}}, for {{guests}}. PAWTX will contact you about whom to invite."
+        },
+        cancelled: "Your reservation was cancelled.",
+        gate: {
+          signInTitle: "Sign in to see the calendar",
+          signInText: "The Ramadan calendar is for PAWTX volunteers. Sign in with your email in the Volunteer Portal, then come back here.",
+          signInButton: "Go to the Volunteer Portal",
+          noAccessTitle: "Your account is not on the volunteer list yet",
+          noAccessText: "The Ramadan calendar is open to approved PAWTX volunteers. If you volunteer with us, contact PAWTX and we will add you.",
+          notReadyTitle: "The Ramadan calendar is not ready yet",
+          notReadyText: "The dates have not been set. Please check back soon.",
+          loadError: "The calendar could not load. Please try again.",
+          retry: "Try again"
+        },
+        portalCard: {
+          title: "Ramadan Volunteer Calendar",
+          text: "Reserve an evening to host iftar guests during Ramadan.",
+          button: "Open the calendar"
+        },
+        errors: {
+          ramadan_no_access: "Your account cannot reserve on this calendar.",
+          ramadan_not_configured: "The Ramadan dates have not been set yet.",
+          ramadan_not_a_ramadan_day: "This date is not a Ramadan day.",
+          ramadan_day_passed: "This day has passed.",
+          ramadan_day_unavailable: "This day is not available for reservations.",
+          ramadan_event_day: "This evening has a PAWTX event, so it cannot be reserved.",
+          ramadan_invalid_slot: "That slot no longer exists. The calendar has been refreshed.",
+          ramadan_already_reserved_day: "You already have a slot on this day.",
+          ramadan_slot_taken: "Someone just reserved this slot. Please choose another.",
+          ramadan_cancel_closed: "It is too late to cancel this reservation here. Please contact PAWTX.",
+          ramadan_reservation_not_found: "This reservation no longer exists.",
+          unauthenticated: "Please sign in again.",
+          generic: "Something went wrong. Please try again."
+        }
       }
     }
   },
@@ -859,6 +970,114 @@ const resources = {
         cultural: "Cultural",
         seminars: "Seminario",
         relief: "Ayuda"
+      },
+      ramadan: {
+        title: "Calendario de Voluntarios de Ramadán",
+        subtitle: "Turnos para invitar huéspedes y eventos de PAWTX",
+        season: "Ramadán {{year}}",
+        firstDay: "Primer día de ayuno",
+        lastDay: "Último día de ayuno",
+        eid: "Eid al-Fitr",
+        datesNote: "Estas fechas pueden cambiar según el anuncio de la mezquita local. El calendario se actualiza cuando cambian.",
+        dayLabel: "Día {{n}}",
+        firstNight: "Primera noche",
+        firstNightHint: "Ramadán comienza al atardecer",
+        expected: "Previsto",
+        weekdays: {
+          mon: "Lun", tue: "Mar", wed: "Mié", thu: "Jue", fri: "Vie", sat: "Sáb", sun: "Dom"
+        },
+        prevMonth: "Mes anterior",
+        nextMonth: "Mes siguiente",
+        today: "Hoy",
+        slotLabel: "Turno {{n}}",
+        guests_one: "{{count}} invitado",
+        guests_other: "{{count}} invitados",
+        slotsFree_one: "{{count}} turno disponible",
+        slotsFree_other: "{{count}} turnos disponibles",
+        status: {
+          available: "Disponible",
+          full: "COMPLETO",
+          mine: "Tu turno",
+          unavailable: "No disponible",
+          event: "Evento de PAWTX",
+          past: "Pasado",
+          taken: "Reservado",
+          notSelectable: "No seleccionable"
+        },
+        legend: {
+          heading: "Leyenda",
+          ramadan: "Día de Ramadán",
+          available: "Turno disponible",
+          mine: "Tu reserva",
+          full: "Completo",
+          event: "Evento de PAWTX (no seleccionable)",
+          unavailable: "No disponible",
+          eid: "Eid al-Fitr"
+        },
+        daysHeading: "Días de Ramadán",
+        daysEmpty: "No hay días de Ramadán en este mes.",
+        eventsHeading: "Eventos de PAWTX este mes",
+        eventsEmpty: "No hay eventos de PAWTX este mes.",
+        rulesHeading: "Reglas para invitar huéspedes",
+        rules: {
+          onePerDay: "Puedes reservar un turno por día.",
+          slotSize: "Cada turno indica para cuántos invitados es. Puede variar de un día a otro.",
+          eventDays: "Los días con un evento de PAWTX o marcados como no disponibles no se pueden reservar.",
+          noGuestInfo: "Solo ofreces tu noche. PAWTX se pondrá en contacto contigo sobre a quién invitar."
+        },
+        myHeading: "Mis reservas",
+        myEmpty: "Aún no tienes reservas. Elige un día verde para reservar un turno.",
+        pickDay: "Elige un día para reservar un turno",
+        panel: {
+          close: "Cerrar",
+          slotsHeading: "Turnos",
+          reserve: "Reservar",
+          reserving: "Reservando…",
+          cancel: "Cancelar mi reserva",
+          cancelling: "Cancelando…",
+          cancelUntil: "Puedes cancelar hasta el {{when}}.",
+          cancelClosed: "Para cambiar esta reserva, comunícate con PAWTX.",
+          eventText: "Esta noche hay un evento de PAWTX, así que los turnos de voluntarios están cerrados.",
+          unavailableText: "Este día no está disponible para reservas.",
+          pastText: "Este día ya pasó.",
+          alreadyHaveOne: "Ya tienes un turno este día."
+        },
+        confirmed: {
+          title: "Tu turno está reservado",
+          text: "{{date}}, turno {{slot}}, para {{guests}}. PAWTX se pondrá en contacto contigo sobre a quién invitar."
+        },
+        cancelled: "Tu reserva fue cancelada.",
+        gate: {
+          signInTitle: "Inicia sesión para ver el calendario",
+          signInText: "El calendario de Ramadán es para voluntarios de PAWTX. Inicia sesión con tu correo en el Portal de Voluntarios y vuelve aquí.",
+          signInButton: "Ir al Portal de Voluntarios",
+          noAccessTitle: "Tu cuenta aún no está en la lista de voluntarios",
+          noAccessText: "El calendario de Ramadán está abierto a los voluntarios aprobados de PAWTX. Si eres voluntario, comunícate con PAWTX y te agregaremos.",
+          notReadyTitle: "El calendario de Ramadán aún no está listo",
+          notReadyText: "Las fechas aún no se han fijado. Vuelve pronto.",
+          loadError: "No se pudo cargar el calendario. Inténtalo de nuevo.",
+          retry: "Intentar de nuevo"
+        },
+        portalCard: {
+          title: "Calendario de Voluntarios de Ramadán",
+          text: "Reserva una noche para recibir invitados al iftar durante Ramadán.",
+          button: "Abrir el calendario"
+        },
+        errors: {
+          ramadan_no_access: "Tu cuenta no puede reservar en este calendario.",
+          ramadan_not_configured: "Las fechas de Ramadán aún no se han fijado.",
+          ramadan_not_a_ramadan_day: "Esta fecha no es un día de Ramadán.",
+          ramadan_day_passed: "Este día ya pasó.",
+          ramadan_day_unavailable: "Este día no está disponible para reservas.",
+          ramadan_event_day: "Esta noche hay un evento de PAWTX, así que no se puede reservar.",
+          ramadan_invalid_slot: "Ese turno ya no existe. El calendario se actualizó.",
+          ramadan_already_reserved_day: "Ya tienes un turno este día.",
+          ramadan_slot_taken: "Alguien acaba de reservar este turno. Elige otro, por favor.",
+          ramadan_cancel_closed: "Ya es tarde para cancelar esta reserva aquí. Comunícate con PAWTX.",
+          ramadan_reservation_not_found: "Esta reserva ya no existe.",
+          unauthenticated: "Vuelve a iniciar sesión, por favor.",
+          generic: "Algo salió mal. Inténtalo de nuevo."
+        }
       }
     }
   }

@@ -273,7 +273,11 @@ export const useAppStore = create<AppState>((set, get) => ({
       // SIGNED_IN fires only on a fresh sign-in; INITIAL_SESSION (restoring an
       // existing session on every page load) must not hijack navigation.
       if (event === 'SIGNED_IN') {
-        set((state) => (state.activeTab === 'admin' ? {} : { activeTab: 'volunteer' }));
+        // The Ramadan calendar is a destination of its own too: somebody who
+        // signs in from it (or from a #ramadan link) stays there.
+        set((state) =>
+          state.activeTab === 'admin' || state.activeTab === 'ramadan' ? {} : { activeTab: 'volunteer' }
+        );
       }
 
       if (!session?.user) {
