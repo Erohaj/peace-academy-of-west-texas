@@ -5,6 +5,7 @@ import { useAppStore } from '../../store/useAppStore';
 import { reportError } from '../../lib/api/errors';
 import {
   cancelRamadanReservation,
+  claimRamadanReservations,
   currentRamadanUser,
   fetchAllRamadanReservations,
   fetchRamadanData,
@@ -88,6 +89,10 @@ export const RamadanCalendarPage: React.FC = () => {
   const [holders, setHolders] = useState<SlotHolders | undefined>(undefined);
   const isAdmin = volunteer?.role === 'admin';
   const [message, setMessage] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
+  // "Booked on another phone?": the same name and phone bring the bookings here.
+  const [findOpen, setFindOpen] = useState(false);
+  const [findBusy, setFindBusy] = useState(false);
+  const [findNote, setFindNote] = useState<{ ok: boolean; text: string } | null>(null);
 
   const errorText = useCallback(
     (error: ActionError) => {
@@ -201,6 +206,10 @@ export const RamadanCalendarPage: React.FC = () => {
       setMessage({ kind: 'error', text: t('ramadan.details.needName') });
       return;
     }
+    if (details.phone.replace(/\D/g, '').length < 7) {
+      setMessage({ kind: 'error', text: t('ramadan.details.needPhone') });
+      return;
+    }
     setBusy(true);
     setMessage(null);
     try {
@@ -222,6 +231,31 @@ export const RamadanCalendarPage: React.FC = () => {
       // a refusal because the refusal usually means the page was out of date.
       await load(false);
       setBusy(false);
+    }
+  };
+
+  const findMine = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (findBusy) return;
+    const name = details.name.trim();
+    if (name.length < 2 || details.phone.replace(/\D/g, '').length < 7) {
+      setFindNote({ ok: false, text: t('ramadan.find.needBoth') });
+      return;
+    }
+    setFindBusy(true);
+    setFindNote(null);
+    try {
+      const found = await claimRamadanReservations(name, details.phone);
+      saveDetails(name, details.phone.trim());
+      setFindNote(
+        found > 0 ? { ok: true, text: t('ramadan.find.found', { count: found }) } : { ok: false, text: t('ramadan.find.none') }
+      );
+      if (found > 0) setFindOpen(false);
+      await load(false);
+    } catch (error) {
+      setFindNote({ ok: false, text: errorText(reportError('Ramadan find-my-bookings failed', error)) });
+    } finally {
+      setFindBusy(false);
     }
   };
 
@@ -337,6 +371,67 @@ export const RamadanCalendarPage: React.FC = () => {
             </ul>
           </div>
         )}
+
+        <div className="text-center">
+          {!findOpen ? (
+            <button
+              type="button"
+              onClick={() => {
+                setFindOpen(true);
+                setFindNote(null);
+              }}
+              className="text-sm text-ramadan-navy underline underline-offset-4 decoration-ramadan-gold/60 hover:decoration-ramadan-gold cursor-pointer"
+            >
+              {t('ramadan.find.open')}
+            </button>
+          ) : (
+            <form onSubmit={findMine} className="bg-white rounded-2xl border border-warm-taupe px-4 py-4 space-y-3 text-left">
+              <div>
+                <div className="text-sm font-bold">{t('ramadan.find.title')}</div>
+                <div className="text-xs text-charcoal">{t('ramadan.find.hint')}</div>
+              </div>
+              <div className="grid gap-2 sm:grid-cols-2">
+                <input
+                  aria-label={t('ramadan.details.name')}
+                  placeholder={t('ramadan.details.name')}
+                  className="pawtx-field"
+                  autoComplete="name"
+                  maxLength={120}
+                  value={details.name}
+                  onChange={(e) => setDetails({ ...details, name: e.target.value })}
+                />
+                <input
+                  type="tel"
+                  inputMode="tel"
+                  aria-label={t('ramadan.details.phone')}
+                  placeholder={t('ramadan.details.phone')}
+                  className="pawtx-field"
+                  autoComplete="tel"
+                  maxLength={40}
+                  value={details.phone}
+                  onChange={(e) => setDetails({ ...details, phone: e.target.value })}
+                />
+              </div>
+              <div className="flex items-center gap-3">
+                <button
+                  type="submit"
+                  disabled={findBusy}
+                  className="bg-ramadan-navy hover:bg-ramadan-navy-deep text-white px-5 py-2 rounded-full text-sm font-semibold cursor-pointer disabled:opacity-60"
+                >
+                  {findBusy ? t('ramadan.find.finding') : t('ramadan.find.submit')}
+                </button>
+                <button type="button" onClick={() => setFindOpen(false)} className="text-sm text-charcoal hover:underline cursor-pointer">
+                  {t('ramadan.panel.close')}
+                </button>
+              </div>
+            </form>
+          )}
+          {findNote && (
+            <p role={findNote.ok ? 'status' : 'alert'} className={`mt-2 text-sm ${findNote.ok ? 'text-ramadan-green' : 'text-red-700'}`}>
+              {findNote.text}
+            </p>
+          )}
+        </div>
 
         {monthEvents.length > 0 && (
           <div>

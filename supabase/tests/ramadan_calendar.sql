@@ -121,7 +121,7 @@ set local role authenticated;
 do $$
 begin
   assert not public.has_ramadan_access(), 'a browser that never entered the password is out';
-  begin perform public.reserve_ramadan_slot(date '2099-02-08', 1, 4, 'Somebody');
+  begin perform public.reserve_ramadan_slot(date '2099-02-08', 1, 4, 'Somebody', '432-555-0100');
         raise exception 'reserved without the password';
   exception when sqlstate 'PA020' then null; end;
 end $$;
@@ -148,25 +148,33 @@ begin
         raise exception 'reserved without a name';
   exception when sqlstate 'PA035' then null; end;
 
+  begin perform public.reserve_ramadan_slot(date '2099-02-08', 1, 4, 'Aisha Karimova', null);
+        raise exception 'reserved without a phone';
+  exception when sqlstate 'PA035' then null; end;
+
+  begin perform public.reserve_ramadan_slot(date '2099-02-08', 1, 4, 'Aisha Karimova', '555');
+        raise exception 'reserved with a phone too short to find again';
+  exception when sqlstate 'PA035' then null; end;
+
   perform public.reserve_ramadan_slot(date '2099-02-08', 1, 4, 'Aisha Karimova', '432-555-0141');
 
-  begin perform public.reserve_ramadan_slot(date '2099-02-08', 2, 4, 'Aisha Karimova');
+  begin perform public.reserve_ramadan_slot(date '2099-02-08', 2, 4, 'Aisha Karimova', '432-555-0141');
         raise exception 'two slots on one evening from one browser';
   exception when sqlstate 'PA027' then null; end;
 
-  begin perform public.reserve_ramadan_slot(date '2099-02-07', 1, 4, 'Aisha Karimova');
+  begin perform public.reserve_ramadan_slot(date '2099-02-07', 1, 4, 'Aisha Karimova', '432-555-0141');
         raise exception 'booked the night before Ramadan';
   exception when sqlstate 'PA022' then null; end;
 
-  begin perform public.reserve_ramadan_slot(date '2099-03-09', 1, 4, 'Aisha Karimova');
+  begin perform public.reserve_ramadan_slot(date '2099-03-09', 1, 4, 'Aisha Karimova', '432-555-0141');
         raise exception 'booked Eid as a fasting day';
   exception when sqlstate 'PA022' then null; end;
 
-  begin perform public.reserve_ramadan_slot(date '2099-02-09', 3, 4, 'Aisha Karimova');
+  begin perform public.reserve_ramadan_slot(date '2099-02-09', 3, 4, 'Aisha Karimova', '432-555-0141');
         raise exception 'booked a slot the layout does not have';
   exception when sqlstate 'PA026' then null; end;
 
-  begin perform public.reserve_ramadan_slot(date '2099-02-11', 1, 11, 'Aisha Karimova');
+  begin perform public.reserve_ramadan_slot(date '2099-02-11', 1, 11, 'Aisha Karimova', '432-555-0141');
         raise exception 'more guests than the slot holds';
   exception when sqlstate 'PA032' then null; end;
 
@@ -184,12 +192,12 @@ select pg_temp.act_as('dddddddd-0000-4000-8000-00000000000b', null);
 set local role authenticated;
 do $$
 begin
-  begin perform public.reserve_ramadan_slot(date '2099-02-08', 1, 4, 'Daniel Ortiz');
+  begin perform public.reserve_ramadan_slot(date '2099-02-08', 1, 4, 'Daniel Ortiz', '432-555-0177');
         raise exception 'took a slot somebody holds';
   exception when sqlstate 'PA028' then null; end;
 
-  perform public.reserve_ramadan_slot(date '2099-02-08', 2, 4, 'Daniel Ortiz');
-  perform public.reserve_ramadan_slot(date '2099-03-08', 1, 4, 'Daniel Ortiz');
+  perform public.reserve_ramadan_slot(date '2099-02-08', 2, 4, 'Daniel Ortiz', '432-555-0177');
+  perform public.reserve_ramadan_slot(date '2099-03-08', 1, 4, 'Daniel Ortiz', '432-555-0177');
 
   assert (select count(*) from public.ramadan_reservations) = 2,
     'a browser reads only its own reservations';
@@ -255,15 +263,15 @@ begin
   assert (select invite_note from public.ramadan_reservations where day = date '2099-02-08')
          = 'Invite the Lopez family (4)', 'a volunteer cannot rewrite the note';
 
-  begin perform public.reserve_ramadan_slot(date '2099-02-26', 1, 4, 'Aisha Karimova');
+  begin perform public.reserve_ramadan_slot(date '2099-02-26', 1, 4, 'Aisha Karimova', '432-555-0141');
         raise exception 'booked an event day';
   exception when sqlstate 'PA025' then null; end;
 
-  begin perform public.reserve_ramadan_slot(date '2099-02-12', 1, 4, 'Aisha Karimova');
+  begin perform public.reserve_ramadan_slot(date '2099-02-12', 1, 4, 'Aisha Karimova', '432-555-0141');
         raise exception 'booked a closed day';
   exception when sqlstate 'PA024' then null; end;
 
-  perform public.reserve_ramadan_slot(date '2099-02-09', 3, 3, 'Aisha Karimova');
+  perform public.reserve_ramadan_slot(date '2099-02-09', 3, 3, 'Aisha Karimova', '432-555-0141');
 end $$;
 reset role;
 
@@ -328,6 +336,46 @@ begin
   begin perform public.unlock_ramadan_calendar('guess');
         raise exception 'unlimited password guesses';
   exception when sqlstate 'PA034' then null; end;
+end $$;
+reset role;
+
+-- ---------------------------------------------------------------------------
+-- Finding your reservations from another phone
+-- ---------------------------------------------------------------------------
+
+create temp table expect_moved as
+  select count(*)::int as n from public.ramadan_reservations where volunteer_name = 'Daniel Ortiz';
+grant select on expect_moved to authenticated;
+
+select pg_temp.act_as('dddddddd-0000-4000-8000-00000000000c', null);
+set local role authenticated;
+do $$
+begin
+  begin perform public.claim_ramadan_reservations('Daniel Ortiz', '432-555-0177');
+        raise exception 'claimed without the password';
+  exception when sqlstate 'PA020' then null; end;
+
+  assert public.unlock_ramadan_calendar('suhoor2027'), 'browser C enters the password';
+  assert (select n from expect_moved) > 0, 'Daniel still has reservations to find';
+
+  begin perform public.claim_ramadan_reservations('Daniel Ortiz', '0177');
+        raise exception 'claimed with four digits of a phone';
+  exception when sqlstate 'PA035' then null; end;
+
+  assert public.claim_ramadan_reservations('Daniel Ortiz', '432-555-0100') = 0, 'a wrong phone finds nothing';
+  assert public.claim_ramadan_reservations('Someone Else', '432-555-0177') = 0, 'a wrong name finds nothing';
+  assert public.claim_ramadan_reservations('  daniel ORTIZ ', '(432) 555 0177') = (select n from expect_moved),
+    'name without case or spaces, phone by digits, finds them all';
+  assert (select count(*) from public.ramadan_reservations) = (select n from expect_moved),
+    'browser C now reads them as its own';
+end $$;
+reset role;
+
+select pg_temp.act_as('dddddddd-0000-4000-8000-00000000000b', null);
+set local role authenticated;
+do $$
+begin
+  assert not exists (select 1 from public.ramadan_reservations), 'the old phone no longer holds them';
 end $$;
 reset role;
 

@@ -165,6 +165,7 @@ export const RamadanDayPanel: React.FC<RamadanDayPanelProps> = ({
               placeholder={t('ramadan.details.phone')}
               className="pawtx-field"
               autoComplete="tel"
+              inputMode="tel"
               maxLength={40}
               value={phone}
               disabled={busy}

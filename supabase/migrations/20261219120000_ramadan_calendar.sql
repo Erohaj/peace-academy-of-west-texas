@@ -588,9 +588,12 @@ begin
     raise exception 'invalid_guest_count' using errcode = 'PA032';
   end if;
 
-  -- The name is how staff know whose evening this is, so it is required.
+  -- The name is how staff know whose evening this is, and name plus phone is
+  -- how the volunteer finds their reservations again from another phone
+  -- (claim_ramadan_reservations), so both are required.
   if p_name is null or length(btrim(p_name)) not between 2 and 120
-     or (p_phone is not null and btrim(p_phone) <> '' and length(btrim(p_phone)) not between 3 and 40) then
+     or p_phone is null or length(btrim(p_phone)) > 40
+     or length(regexp_replace(p_phone, '\D', '', 'g')) < 7 then
     raise exception 'invalid_volunteer_details' using errcode = 'PA035';
   end if;
 
@@ -800,6 +803,63 @@ $$;
 comment on function public.cancel_ramadan_reservation(uuid) is
   'Cancels a Ramadan reservation: the volunteer''s own within the admin''s cancellation window (PA029 outside it), or any reservation for an admin. PA031 when there is none the caller may see.';
 
+-- A volunteer on another phone (or after clearing their browser) gets their
+-- reservations back by typing the same name and phone they booked with. The
+-- matching reservations move to this browser, so My reservations, cancelling
+-- and rebooking all work as if it had made them. Name is compared without
+-- case or outer spaces, the phone by its digits only. Ten tries in fifteen
+-- minutes per browser, like the password, so it cannot be used to sweep
+-- through phone numbers; and it never says whose reservations exist, only how
+-- many came back.
+create or replace function public.claim_ramadan_reservations(p_name text, p_phone text)
+returns integer
+language plpgsql
+volatile
+security definer
+set search_path = public
+as $$
+declare
+  v_name   text := lower(btrim(coalesce(p_name, '')));
+  v_digits text := regexp_replace(coalesce(p_phone, ''), '\D', '', 'g');
+  v_row    record;
+  v_moved  integer := 0;
+begin
+  if auth.uid() is null or not public.has_ramadan_access() then
+    raise exception 'no_calendar_access' using errcode = 'PA020';
+  end if;
+
+  if not public.record_rate_limit_hit('ramadan_claim', auth.uid()::text, 900, 10) then
+    raise exception 'too_many_tries' using errcode = 'PA034';
+  end if;
+
+  if length(v_name) < 2 or length(v_digits) < 7 then
+    raise exception 'invalid_volunteer_details' using errcode = 'PA035';
+  end if;
+
+  for v_row in
+    select r.id
+      from public.ramadan_reservations r
+     where r.user_id <> auth.uid()
+       and lower(btrim(r.volunteer_name)) = v_name
+       and regexp_replace(coalesce(r.volunteer_phone, ''), '\D', '', 'g') = v_digits
+     order by r.day
+  loop
+    begin
+      update public.ramadan_reservations set user_id = auth.uid() where id = v_row.id;
+      v_moved := v_moved + 1;
+    exception when unique_violation then
+      -- This browser already holds a slot that evening; leave that one where it is.
+      null;
+    end;
+  end loop;
+
+  return v_moved;
+end;
+$$;
+
+comment on function public.claim_ramadan_reservations(text, text) is
+  'Moves the reservations booked under this name and phone (case and spaces ignored for the name, digits only for the phone) to the calling browser, so a volunteer can manage them from another device. Returns how many moved. PA020 without access, PA034 after ten tries in fifteen minutes, PA035 for a name under 2 characters or a phone under 7 digits.';
+
 -- ---------------------------------------------------------------------------
 -- Function privileges
 -- ---------------------------------------------------------------------------
@@ -816,6 +876,7 @@ revoke all on function public.unlock_ramadan_calendar(text) from public, anon;
 revoke all on function public.admin_set_ramadan_password(text) from public, anon;
 revoke all on function public.ramadan_password_status() from public, anon;
 revoke all on function public.cancel_ramadan_reservation(uuid) from public, anon;
+revoke all on function public.claim_ramadan_reservations(text, text) from public, anon;
 revoke all on function public.ramadan_guard_reservations() from public, anon, authenticated;
 
 grant execute on function public.has_ramadan_access() to authenticated;
@@ -827,6 +888,7 @@ grant execute on function public.unlock_ramadan_calendar(text) to authenticated;
 grant execute on function public.admin_set_ramadan_password(text) to authenticated;
 grant execute on function public.ramadan_password_status() to authenticated;
 grant execute on function public.cancel_ramadan_reservation(uuid) to authenticated;
+grant execute on function public.claim_ramadan_reservations(text, text) to authenticated;
 
 -- ---------------------------------------------------------------------------
 -- The 2027 season, as currently expected in the US. Admins change it.

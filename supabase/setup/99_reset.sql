@@ -97,6 +97,7 @@ drop function if exists public.unlock_ramadan_calendar(text);
 drop function if exists public.admin_set_ramadan_password(text);
 drop function if exists public.ramadan_password_status();
 drop function if exists public.cancel_ramadan_reservation(uuid);
+drop function if exists public.claim_ramadan_reservations(text, text);
 drop function if exists public.ramadan_reservation_map(date, date);
 drop function if exists public.ramadan_guard_reservations() cascade;
 drop function if exists public.has_ramadan_access();

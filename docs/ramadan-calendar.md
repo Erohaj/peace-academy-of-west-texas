@@ -4,7 +4,7 @@ The calendar is at `pawtx.org/#ramadan`. PAWTX sends that link to all
 volunteers with **one shared password**. A volunteer opens the link, types the
 password once (their phone or computer remembers it), sees the calendar,
 chooses how many guests they will invite, and reserves evenings, typing their
-own name (and, if they like, a phone number) on each reservation. Admins see
+own name and phone number on each reservation. Admins see
 every reservation with that name and write on it whom to invite; the volunteer
 sees it under My reservations. Volunteers never enter anything about a guest,
 and no email is sent at any point.
@@ -49,9 +49,13 @@ portal card and the admin section do not exist.
 - Anyone who has the password can reserve, under any name. If the password
   goes somewhere it should not, change it: every browser is locked out at once
   and has to type the new one. Reservations already made stay.
-- "My reservations" belongs to the phone or computer that made them. A
-  volunteer who clears their browser, or switches phones, no longer sees
-  their reservations there (they still exist; admins see and can cancel them).
+- "My reservations" belongs to the phone or computer that made them. On
+  another phone, or after clearing the browser, a volunteer taps "Booked on
+  another phone? Find my bookings" and types the same name and phone: their
+  reservations move to that phone (the name ignores capitals and spaces, the
+  phone counts digits only). Ten tries per fifteen minutes. Someone who knows
+  both a volunteer's name and phone, and the shared password, could do the
+  same; admins can always see and fix reservations.
 - An admin change that would leave a volunteer holding a slot that no longer
   exists (moving the dates past it, removing its slot, closing its day, putting
   an event on it) is refused. Cancel that reservation first from the Overview

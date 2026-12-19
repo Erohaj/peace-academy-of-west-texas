@@ -145,7 +145,7 @@ export async function reserveRamadanSlot(
     p_slot: slot,
     p_guests: guests,
     p_name: name.trim(),
-    p_phone: phone.trim() || null
+    p_phone: phone.trim()
   });
   if (error) throw error;
   return mapReservation(data as ReservationRow);
@@ -154,6 +154,20 @@ export async function reserveRamadanSlot(
 export async function cancelRamadanReservation(id: string): Promise<void> {
   const { error } = await requireSupabase().rpc('cancel_ramadan_reservation', { p_id: id });
   if (error) throw error;
+}
+
+/**
+ * Brings this volunteer's reservations to this browser, found by the name and
+ * phone they booked with, so they can manage them from another phone.
+ * Returns how many came back (0 when nothing matched).
+ */
+export async function claimRamadanReservations(name: string, phone: string): Promise<number> {
+  const { data, error } = await requireSupabase().rpc('claim_ramadan_reservations', {
+    p_name: name.trim(),
+    p_phone: phone.trim()
+  });
+  if (error) throw error;
+  return data ?? 0;
 }
 
 // ---------------------------------------------------------------------------

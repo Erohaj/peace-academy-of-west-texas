@@ -1155,6 +1155,10 @@ export interface Database {
         Args: { p_id: string };
         Returns: undefined;
       };
+      claim_ramadan_reservations: {
+        Args: { p_name: string; p_phone: string };
+        Returns: number;
+      };
       unlock_ramadan_calendar: {
         Args: { p_password: string };
         Returns: boolean;

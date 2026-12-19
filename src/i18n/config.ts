@@ -554,8 +554,20 @@ const resources = {
           heading: "Your name",
           hint: "PAWTX sees your name and phone on your reservation.",
           name: "Your name",
-          phone: "Phone (optional)",
-          needName: "Please write your name first."
+          phone: "Phone",
+          needName: "Please write your name first.",
+          needPhone: "Please write your phone number. With your name, it lets you find your bookings from another phone."
+        },
+        find: {
+          open: "Booked on another phone? Find my bookings",
+          title: "Find my bookings",
+          hint: "Type the name and phone you booked with.",
+          submit: "Find",
+          finding: "Looking…",
+          needBoth: "Please write your name and your phone number.",
+          found_one: "Found {{count}} booking. It is now on this phone.",
+          found_other: "Found {{count}} bookings. They are now on this phone.",
+          none: "No bookings with that name and phone. Check how you wrote them when you booked."
         },
         gate: {
           notReadyTitle: "The Ramadan calendar is not ready yet",
@@ -581,8 +593,9 @@ const resources = {
           ramadan_cancel_closed: "It is too late to cancel this reservation here. Please contact PAWTX.",
           ramadan_reservation_not_found: "This reservation no longer exists.",
           ramadan_invalid_guest_count: "This slot cannot take that many guests. Choose fewer.",
-          ramadan_invalid_name: "Please write your name (at least 2 letters). A phone number, if you add one, needs at least 3 characters.",
+          ramadan_invalid_name: "Please write your name (at least 2 letters) and a full phone number.",
           ramadan_not_open: "The calendar is not open yet.",
+          rate_limited: "Too many tries. Please wait a few minutes and try again.",
           unauthenticated: "Please sign in again.",
           generic: "Something went wrong. Please try again."
         }
@@ -1112,8 +1125,20 @@ const resources = {
           heading: "Tu nombre",
           hint: "PAWTX ve tu nombre y teléfono en tu reserva.",
           name: "Tu nombre",
-          phone: "Teléfono (opcional)",
-          needName: "Escribe tu nombre primero."
+          phone: "Teléfono",
+          needName: "Escribe tu nombre primero.",
+          needPhone: "Escribe tu número de teléfono. Con tu nombre, te deja encontrar tus reservas desde otro teléfono."
+        },
+        find: {
+          open: "¿Reservaste en otro teléfono? Encuentra mis reservas",
+          title: "Encontrar mis reservas",
+          hint: "Escribe el nombre y el teléfono con los que reservaste.",
+          submit: "Buscar",
+          finding: "Buscando…",
+          needBoth: "Escribe tu nombre y tu número de teléfono.",
+          found_one: "Encontramos {{count}} reserva. Ya está en este teléfono.",
+          found_other: "Encontramos {{count}} reservas. Ya están en este teléfono.",
+          none: "No hay reservas con ese nombre y teléfono. Revisa cómo los escribiste al reservar."
         },
         gate: {
           notReadyTitle: "El calendario de Ramadán aún no está listo",
@@ -1139,8 +1164,9 @@ const resources = {
           ramadan_cancel_closed: "Ya es tarde para cancelar esta reserva aquí. Comunícate con PAWTX.",
           ramadan_reservation_not_found: "Esta reserva ya no existe.",
           ramadan_invalid_guest_count: "Este turno no admite tantos invitados. Elige menos.",
-          ramadan_invalid_name: "Escribe tu nombre (al menos 2 letras). Si agregas un teléfono, necesita al menos 3 caracteres.",
+          ramadan_invalid_name: "Escribe tu nombre (al menos 2 letras) y un número de teléfono completo.",
           ramadan_not_open: "El calendario aún no está abierto.",
+          rate_limited: "Demasiados intentos. Espera unos minutos e inténtalo de nuevo.",
           unauthenticated: "Vuelve a iniciar sesión, por favor.",
           generic: "Algo salió mal. Inténtalo de nuevo."
         }

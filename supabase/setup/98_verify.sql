@@ -368,7 +368,7 @@ expected(ord, name, want, got) as (
         and p.proname in ('has_ramadan_access', 'ramadan_reservation_map',
                           'reserve_ramadan_slot', 'cancel_ramadan_reservation',
                           'unlock_ramadan_calendar', 'admin_set_ramadan_password',
-                          'ramadan_password_status')
+                          'ramadan_password_status', 'claim_ramadan_reservations')
         and has_function_privilege('anon', p.oid, 'EXECUTE'))
   union all
   -- Два уникальных ограничения — последняя защита от двойной брони: один
