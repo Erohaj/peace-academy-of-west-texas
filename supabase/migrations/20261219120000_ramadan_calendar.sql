@@ -1,18 +1,29 @@
 -- PAWTX — Ramadan volunteer calendar.
 --
--- During Ramadan, volunteers offer to host iftar guests. A volunteer first
--- says how many guests they will invite, then picks the evenings ("slot 1 on
--- day 5, six guests"), and PAWTX staff then write on each reservation whom to
--- invite. The volunteer never enters anything about a guest; the only guest
--- details here are the ones staff write in invite_note, which only staff and
--- that volunteer can read.
+-- During Ramadan, volunteers offer to host iftar guests. PAWTX sends one link
+-- to everybody, protected by one shared password that admins set. A volunteer
+-- enters the password, says how many guests they will invite, picks the
+-- evenings ("slot 1 on day 5, six guests") and writes their own name (and,
+-- if they like, a phone) on the reservation. PAWTX staff then write on each
+-- reservation whom to invite. The volunteer never enters anything about a
+-- guest; the only guest details here are the ones staff write in invite_note.
 --
--- Five tables:
---   ramadan_settings        one row: the season's dates and the defaults
+-- There are no volunteer accounts. Each browser that opens the link signs in
+-- to Supabase anonymously (its own auth user, no email, no password of its
+-- own), and the shared password unlocks the calendar for that browser. So
+-- "my reservations", the one-slot-per-evening rule and cancelling are all per
+-- browser. Admins keep their ordinary sign-in.
+--
+-- The trade-off, which PAWTX chose knowingly: anybody who has the shared
+-- password can reserve under any name. Changing the password locks every
+-- browser out until it is entered again; reservations already made stay.
+--
+-- Six tables:
+--   ramadan_settings        one row: the season's dates, defaults, password hash
 --   ramadan_days            per-date exceptions: other slot sizes, closed days
 --   ramadan_calendar_events PAWTX events shown on the calendar (not bookable)
 --   ramadan_reservations    who holds which slot
---   ramadan_access          who may open the calendar, beyond approved volunteers
+--   ramadan_unlocked        browsers that entered the current shared password
 --
 -- The dates are not hardcoded anywhere in the app. The row inserted at the
 -- bottom is the preliminary US calendar for 2027 (first fast Monday 8 February,
@@ -70,6 +81,15 @@ create table if not exists public.ramadan_settings (
   -- hours before the day begins (midnight in Odessa). Admins can always cancel.
   allow_volunteer_cancel boolean not null default true,
   cancel_cutoff_hours    integer not null default 24 check (cancel_cutoff_hours between 0 and 720),
+  -- The shared password, as a bcrypt hash (pgcrypto). Null until an admin
+  -- sets one, and while it is null nobody but an admin can get in. Never
+  -- readable from the browser: SELECT on this table is granted column by
+  -- column, without it.
+  shared_password_hash   text,
+  -- Bumped every time the password changes. A browser is in only while the
+  -- version it unlocked with is the current one, so a new password locks
+  -- everybody out without deleting anything.
+  password_version       integer not null default 1,
   updated_at             timestamptz not null default now(),
   updated_by             uuid default auth.uid() references public.profiles (id) on delete set null,
 
@@ -136,7 +156,12 @@ create table if not exists public.ramadan_reservations (
   id         uuid primary key default gen_random_uuid(),
   day        date not null,
   slot       integer not null check (slot between 1 and 10),
-  user_id    uuid not null references public.profiles (id) on delete cascade,
+  -- The browser that made it: an anonymous auth user, or an admin's account.
+  -- auth.users rather than profiles, because anonymous users have no profile.
+  user_id    uuid not null references auth.users (id) on delete cascade,
+  -- Typed by the volunteer when reserving. This is how staff know who it is.
+  volunteer_name  text not null check (length(btrim(volunteer_name)) between 2 and 120),
+  volunteer_phone text check (volunteer_phone is null or length(btrim(volunteer_phone)) between 3 and 40),
   -- How many guests the volunteer will invite, chosen by them, at most the
   -- slot's size. Checked against the layout by reserve_ramadan_slot().
   guests     integer not null check (guests between 1 and 200),
@@ -165,38 +190,66 @@ create trigger ramadan_reservations_touch_updated_at
   for each row execute function public.touch_updated_at();
 
 -- ---------------------------------------------------------------------------
--- ramadan_access — the calendar's guest list.
+-- ramadan_unlocked — browsers that have entered the shared password.
 -- ---------------------------------------------------------------------------
---
--- Anybody can make an account on this site (a magic link is all it takes), so
--- being signed in proves nothing about being a volunteer. Access is:
---   * every admin;
---   * every account with an approved volunteer application;
---   * every address an admin has added here with allowed = true;
--- and an allowed = false row here shuts an address out even if its
--- application was approved. Keyed by address rather than profile, so an admin
--- can add somebody before they have ever signed in.
 
-create table if not exists public.ramadan_access (
-  email      text primary key
-               check (email = lower(btrim(email)) and position('@' in email) > 1 and length(email) <= 200),
-  allowed    boolean not null default true,
-  note       text check (note is null or length(note) <= 300),
-  created_at timestamptz not null default now(),
-  created_by uuid default auth.uid() references public.profiles (id) on delete set null
+create table if not exists public.ramadan_unlocked (
+  user_id          uuid primary key references auth.users (id) on delete cascade,
+  password_version integer not null,
+  unlocked_at      timestamptz not null default now()
 );
 
-comment on table public.ramadan_access is
-  'Who may open the Ramadan volunteer calendar beyond admins and approved volunteers; allowed = false blocks an address outright.';
+comment on table public.ramadan_unlocked is
+  'One row per signed-in browser (usually an anonymous auth user) that entered the shared Ramadan password, with the password version it entered. Written only by unlock_ramadan_calendar(); no policies, so the browser cannot read or write it.';
+
+-- ---------------------------------------------------------------------------
+-- Anonymous browsers have no profile.
+-- ---------------------------------------------------------------------------
+--
+-- handle_new_user() copies every new auth user into profiles, whose email is
+-- NOT NULL. An anonymous user has no email, so without this the insert would
+-- fail and take the anonymous sign-in down with it. Same function as in
+-- 20260727120000_oauth_profile_metadata.sql, with the one early return added:
+-- every user with an address is handled exactly as before.
+
+create or replace function public.handle_new_user()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if new.email is null or btrim(new.email) = '' then
+    return new;
+  end if;
+
+  insert into public.profiles (id, email, full_name, avatar_url)
+  values (
+    new.id,
+    new.email,
+    nullif(btrim(coalesce(
+      new.raw_user_meta_data ->> 'full_name',
+      new.raw_user_meta_data ->> 'name',
+      ''
+    )), ''),
+    nullif(btrim(coalesce(
+      new.raw_user_meta_data ->> 'avatar_url',
+      new.raw_user_meta_data ->> 'picture',
+      ''
+    )), '')
+  )
+  on conflict (id) do nothing;
+  return new;
+end;
+$$;
 
 -- ---------------------------------------------------------------------------
 -- has_ramadan_access — used by every policy below and by the page itself.
 -- ---------------------------------------------------------------------------
 --
--- SECURITY DEFINER for the same reason as is_admin(): it reads tables the
--- caller cannot read (volunteer_applications, ramadan_access). The address
--- comes from the session's own token, not from profiles.email, so it is the
--- address Supabase Auth actually verified.
+-- SECURITY DEFINER for the same reason as is_admin(): it reads a table the
+-- caller cannot read. In: every admin, and every signed-in browser that has
+-- entered the current shared password.
 
 create or replace function public.has_ramadan_access()
 returns boolean
@@ -207,27 +260,18 @@ set search_path = public
 as $$
   select auth.uid() is not null and (
     public.is_admin()
-    or (
-      not exists (
-        select 1 from public.ramadan_access a
-         where a.email = lower(auth.jwt() ->> 'email') and not a.allowed
-      )
-      and (
-        exists (
-          select 1 from public.ramadan_access a
-           where a.email = lower(auth.jwt() ->> 'email') and a.allowed
-        )
-        or exists (
-          select 1 from public.volunteer_applications v
-           where v.user_id = auth.uid() and v.status = 'approved'
-        )
-      )
+    or exists (
+      select 1
+        from public.ramadan_unlocked u
+        join public.ramadan_settings s on s.password_version = u.password_version
+       where u.user_id = auth.uid()
+         and s.shared_password_hash is not null
     )
   );
 $$;
 
 comment on function public.has_ramadan_access() is
-  'True for admins, approved volunteers and addresses allowed in ramadan_access, unless that table blocks the address.';
+  'True for admins, and for a signed-in browser that has entered the current shared Ramadan password.';
 
 -- ---------------------------------------------------------------------------
 -- Guard: admin edits may not strand a reservation.
@@ -283,7 +327,9 @@ begin
     end if;
 
     new.updated_at := now();
-    new.updated_by := coalesce(auth.uid(), new.updated_by);
+    -- Only a caller with a profile can be recorded (anonymous browsers have
+    -- none, though they never reach here outside a test or the SQL editor).
+    new.updated_by := coalesce((select p.id from public.profiles p where p.id = auth.uid()), new.updated_by);
     return new;
   end if;
 
@@ -333,7 +379,9 @@ begin
     end if;
 
     new.updated_at := now();
-    new.updated_by := coalesce(auth.uid(), new.updated_by);
+    -- Only a caller with a profile can be recorded (anonymous browsers have
+    -- none, though they never reach here outside a test or the SQL editor).
+    new.updated_by := coalesce((select p.id from public.profiles p where p.id = auth.uid()), new.updated_by);
     return new;
   end if;
 
@@ -379,7 +427,10 @@ alter table public.ramadan_settings        enable row level security;
 alter table public.ramadan_days            enable row level security;
 alter table public.ramadan_calendar_events enable row level security;
 alter table public.ramadan_reservations    enable row level security;
-alter table public.ramadan_access          enable row level security;
+alter table public.ramadan_unlocked        enable row level security;
+
+-- No policies on ramadan_unlocked: only the functions below touch it.
+revoke all on public.ramadan_unlocked from anon, authenticated;
 
 -- The calendar's shape is readable by anyone allowed in; writing it is admin work.
 drop policy if exists "ramadan_settings: read with access" on public.ramadan_settings;
@@ -395,8 +446,17 @@ create policy "ramadan_settings: admins update"
   using (public.is_admin())
   with check (public.is_admin());
 
--- The single row is created here and never removed.
+-- The single row is created here and never removed. Reading is column by
+-- column so the password hash never leaves the database, and the password
+-- itself is changed only through admin_set_ramadan_password().
 revoke insert, delete on public.ramadan_settings from anon, authenticated;
+revoke select, update on public.ramadan_settings from anon, authenticated;
+grant select (id, first_fasting_day, last_fasting_day, eid_date, default_slot_guests,
+              allow_volunteer_cancel, cancel_cutoff_hours, password_version, updated_at, updated_by)
+  on public.ramadan_settings to authenticated;
+grant update (first_fasting_day, last_fasting_day, eid_date, default_slot_guests,
+              allow_volunteer_cancel, cancel_cutoff_hours)
+  on public.ramadan_settings to authenticated;
 
 drop policy if exists "ramadan_days: read with access" on public.ramadan_days;
 create policy "ramadan_days: read with access"
@@ -449,21 +509,9 @@ create policy "ramadan_reservations: admins write the invite note"
   using (public.is_admin())
   with check (public.is_admin());
 
-drop policy if exists "ramadan_access: admins manage" on public.ramadan_access;
-create policy "ramadan_access: admins manage"
-  on public.ramadan_access for all
-  to authenticated
-  using (public.is_admin())
-  with check (public.is_admin());
-
--- Who added an address or an event is the session's word, not the request's,
--- so created_by is left to its default: table-wide INSERT/UPDATE is taken away
--- and given back column by column, without it. A column-level REVOKE would not
--- do this — it cannot take back part of a table-wide grant.
-revoke insert, update on public.ramadan_access from anon, authenticated;
-grant insert (email, allowed, note), update (allowed, note)
-  on public.ramadan_access to authenticated;
-
+-- Who added an event is the session's word, not the request's, so created_by
+-- is left to its default: table-wide INSERT/UPDATE is taken away and given
+-- back column by column, without it.
 revoke insert, update on public.ramadan_calendar_events from anon, authenticated;
 grant insert (event_date, title, description, color),
       update (event_date, title, description, color)
@@ -504,7 +552,13 @@ comment on function public.ramadan_reservation_map(date, date) is
 -- reserve_ramadan_slot — the only way in.
 -- ---------------------------------------------------------------------------
 
-create or replace function public.reserve_ramadan_slot(p_day date, p_slot integer, p_guests integer)
+create or replace function public.reserve_ramadan_slot(
+  p_day    date,
+  p_slot   integer,
+  p_guests integer,
+  p_name   text,
+  p_phone  text default null
+)
 returns public.ramadan_reservations
 language plpgsql
 security definer
@@ -532,6 +586,12 @@ begin
 
   if p_guests is null or p_guests < 1 then
     raise exception 'invalid_guest_count' using errcode = 'PA032';
+  end if;
+
+  -- The name is how staff know whose evening this is, so it is required.
+  if p_name is null or length(btrim(p_name)) not between 2 and 120
+     or (p_phone is not null and btrim(p_phone) <> '' and length(btrim(p_phone)) not between 3 and 40) then
+    raise exception 'invalid_volunteer_details' using errcode = 'PA035';
   end if;
 
   -- Shared on the season (a settings change waits for us, other bookings do
@@ -589,8 +649,8 @@ begin
   end if;
 
   begin
-    insert into public.ramadan_reservations (day, slot, user_id, guests)
-    values (p_day, p_slot, auth.uid(), p_guests)
+    insert into public.ramadan_reservations (day, slot, user_id, guests, volunteer_name, volunteer_phone)
+    values (p_day, p_slot, auth.uid(), p_guests, btrim(p_name), nullif(btrim(coalesce(p_phone, '')), ''))
     returning * into v_row;
   exception when unique_violation then
     get stacked diagnostics v_constraint = constraint_name;
@@ -604,8 +664,97 @@ begin
 end;
 $$;
 
-comment on function public.reserve_ramadan_slot(date, integer, integer) is
-  'Reserves one Ramadan guest-invitation slot for the caller, for the number of guests they chose. Locks the evening, then checks access, dates, closed days, events, the slot layout, the guest count and both one-per rules. Raises PA020-PA028 and PA032 (see src/lib/api/errors.ts).';
+comment on function public.reserve_ramadan_slot(date, integer, integer, text, text) is
+  'Reserves one Ramadan guest-invitation slot for the calling browser, for the number of guests and under the name it gives. Locks the evening, then checks access, dates, closed days, events, the slot layout, the guest count and both one-per rules. Raises PA020-PA028, PA032 and PA035 (see src/lib/api/errors.ts).';
+
+-- ---------------------------------------------------------------------------
+-- The shared password
+-- ---------------------------------------------------------------------------
+
+-- A browser that is signed in (anonymously or not) trades the shared password
+-- for access. Ten tries per browser per fifteen minutes, counted with the
+-- site's existing rate limiter; Supabase itself limits how many anonymous
+-- sign-ins one address can make, which is what stops a new browser per guess.
+create or replace function public.unlock_ramadan_calendar(p_password text)
+returns boolean
+language plpgsql
+volatile
+security definer
+set search_path = public, extensions
+as $$
+declare
+  v_settings public.ramadan_settings;
+begin
+  if auth.uid() is null then
+    raise exception 'not_signed_in' using errcode = '42501';
+  end if;
+
+  if not public.record_rate_limit_hit('ramadan_unlock', auth.uid()::text, 900, 10) then
+    raise exception 'too_many_tries' using errcode = 'PA034';
+  end if;
+
+  select * into v_settings from public.ramadan_settings;
+  if not found or v_settings.shared_password_hash is null then
+    raise exception 'calendar_not_open' using errcode = 'PA033';
+  end if;
+
+  if p_password is null
+     or extensions.crypt(p_password, v_settings.shared_password_hash) <> v_settings.shared_password_hash then
+    return false;
+  end if;
+
+  insert into public.ramadan_unlocked (user_id, password_version)
+  values (auth.uid(), v_settings.password_version)
+  on conflict (user_id) do update
+    set password_version = excluded.password_version, unlocked_at = now();
+
+  return true;
+end;
+$$;
+
+comment on function public.unlock_ramadan_calendar(text) is
+  'Checks the shared Ramadan password for the calling browser and, if right, lets it in until the password changes. Returns false for a wrong password; PA033 when no password is set yet, PA034 after ten tries in fifteen minutes.';
+
+-- Admins set the password. It is stored only as a bcrypt hash, and setting it
+-- bumps the version, which locks out every browser that used the old one.
+create or replace function public.admin_set_ramadan_password(p_password text)
+returns void
+language plpgsql
+security definer
+set search_path = public, extensions
+as $$
+begin
+  if not public.is_admin() then
+    raise exception 'admins_only' using errcode = '42501';
+  end if;
+
+  if p_password is null or length(p_password) < 6 or length(p_password) > 72 then
+    raise exception 'invalid_password' using errcode = 'PA036';
+  end if;
+
+  update public.ramadan_settings
+     set shared_password_hash = extensions.crypt(p_password, extensions.gen_salt('bf')),
+         password_version = password_version + 1;
+end;
+$$;
+
+comment on function public.admin_set_ramadan_password(text) is
+  'Admin only: sets the shared Ramadan password (6-72 characters, stored as a bcrypt hash) and locks out every browser that entered the previous one. PA036 for a bad length.';
+
+-- What the admin screen shows about the password, without the password.
+create or replace function public.ramadan_password_status()
+returns table (is_set boolean, password_version integer, browsers_in integer)
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select s.shared_password_hash is not null,
+         s.password_version,
+         (select count(*)::integer from public.ramadan_unlocked u where u.password_version = s.password_version)
+    from public.ramadan_settings s
+   where public.is_admin();
+$$;
 
 -- ---------------------------------------------------------------------------
 -- cancel_ramadan_reservation
@@ -657,18 +806,26 @@ comment on function public.cancel_ramadan_reservation(uuid) is
 --
 -- A new function is executable by PUBLIC, and the hosted project's default
 -- privileges add anon on top, so both are taken away and only signed-in users
--- are given the four the page calls. The guard is a trigger function and is
+-- are given the ones the page calls. The guard is a trigger function and is
 -- nobody's to call.
 
 revoke all on function public.has_ramadan_access() from public, anon;
 revoke all on function public.ramadan_reservation_map(date, date) from public, anon;
-revoke all on function public.reserve_ramadan_slot(date, integer, integer) from public, anon;
+revoke all on function public.reserve_ramadan_slot(date, integer, integer, text, text) from public, anon;
+revoke all on function public.unlock_ramadan_calendar(text) from public, anon;
+revoke all on function public.admin_set_ramadan_password(text) from public, anon;
+revoke all on function public.ramadan_password_status() from public, anon;
 revoke all on function public.cancel_ramadan_reservation(uuid) from public, anon;
 revoke all on function public.ramadan_guard_reservations() from public, anon, authenticated;
 
 grant execute on function public.has_ramadan_access() to authenticated;
 grant execute on function public.ramadan_reservation_map(date, date) to authenticated;
-grant execute on function public.reserve_ramadan_slot(date, integer, integer) to authenticated;
+grant execute on function public.reserve_ramadan_slot(date, integer, integer, text, text) to authenticated;
+-- Anonymous Supabase sessions use the authenticated role too, so these four
+-- are reachable from a browser that only has the link. Each checks for itself.
+grant execute on function public.unlock_ramadan_calendar(text) to authenticated;
+grant execute on function public.admin_set_ramadan_password(text) to authenticated;
+grant execute on function public.ramadan_password_status() to authenticated;
 grant execute on function public.cancel_ramadan_reservation(uuid) to authenticated;
 
 -- ---------------------------------------------------------------------------

@@ -498,7 +498,7 @@ const resources = {
           onePerDay: "You can reserve one slot per day.",
           slotSize: "You choose how many guests to invite, up to what the slot allows. Slot sizes can differ from day to day.",
           eventDays: "Days with a PAWTX event or marked not available cannot be reserved.",
-          noGuestInfo: "After you reserve, PAWTX writes whom to invite. You will see it under My reservations."
+          noGuestInfo: "After you reserve, PAWTX writes whom to invite. You will see it under My reservations, on this same phone or computer."
         },
         myHeading: "My reservations",
         myEmpty: "You have no reservations yet. Pick a green day to reserve a slot.",
@@ -535,45 +535,26 @@ const resources = {
         tooSmall: "Too small for {{count}}",
         inviteHeading: "Whom to invite",
         invitePending: "PAWTX will write here whom to invite.",
-        signIn: {
-          title: "Sign in to the Ramadan calendar",
-          text: "Use the login and password PAWTX gave you.",
-          login: "Login",
+        unlock: {
+          title: "Ramadan Volunteer Calendar",
+          text: "Enter the password PAWTX sent you with this link.",
           password: "Password",
-          submit: "Sign in",
-          signingIn: "Signing in…",
-          wrong: "That login or password is not right.",
+          submit: "Open the calendar",
+          opening: "Opening…",
+          wrong: "That password is not right.",
           rateLimited: "Too many tries. Please wait a few minutes and try again.",
-          error: "Could not sign in. Please try again.",
-          noAccount: "No login yet? Ask PAWTX for one."
+          notOpen: "The calendar is not open yet. Please check back soon.",
+          error: "Could not open the calendar. Please try again.",
+          remembered: "This phone or computer will remember you, so you only enter the password once."
         },
-        signOut: "Sign out",
         details: {
-          heading: "My name and phone",
-          hint: "PAWTX sees these on your reservations.",
-          needName: "Please write your name, so PAWTX knows who reserved.",
+          heading: "Your name",
+          hint: "PAWTX sees your name and phone on your reservation.",
           name: "Your name",
-          phone: "Phone",
-          save: "Save",
-          saved: "Saved.",
-          error: "Could not save. Please try again."
-        },
-        password: {
-          heading: "Change my password",
-          new: "New password",
-          repeat: "Repeat the new password",
-          save: "Save password",
-          saved: "Your password was changed.",
-          tooShort: "Use at least 8 characters.",
-          mismatch: "The two passwords are not the same.",
-          error: "The password could not be changed."
+          phone: "Phone (optional)",
+          needName: "Please write your name first."
         },
         gate: {
-          signInTitle: "Sign in to see the calendar",
-          signInText: "The Ramadan calendar is for PAWTX volunteers. Sign in with your email in the Volunteer Portal, then come back here.",
-          signInButton: "Go to the Volunteer Portal",
-          noAccessTitle: "Your account is not on the volunteer list yet",
-          noAccessText: "The Ramadan calendar is open to approved PAWTX volunteers. If you volunteer with us, contact PAWTX and we will add you.",
           notReadyTitle: "The Ramadan calendar is not ready yet",
           notReadyText: "The dates have not been set. Please check back soon.",
           loadError: "The calendar could not load. Please try again.",
@@ -585,7 +566,7 @@ const resources = {
           button: "Open the calendar"
         },
         errors: {
-          ramadan_no_access: "Your account cannot reserve on this calendar.",
+          ramadan_no_access: "The password for this calendar was changed. Please reload the page and enter the new one.",
           ramadan_not_configured: "The Ramadan dates have not been set yet.",
           ramadan_not_a_ramadan_day: "This date is not a Ramadan day.",
           ramadan_day_passed: "This day has passed.",
@@ -597,6 +578,8 @@ const resources = {
           ramadan_cancel_closed: "It is too late to cancel this reservation here. Please contact PAWTX.",
           ramadan_reservation_not_found: "This reservation no longer exists.",
           ramadan_invalid_guest_count: "This slot cannot take that many guests. Choose fewer.",
+          ramadan_invalid_name: "Please write your name (at least 2 letters). A phone number, if you add one, needs at least 3 characters.",
+          ramadan_not_open: "The calendar is not open yet.",
           unauthenticated: "Please sign in again.",
           generic: "Something went wrong. Please try again."
         }
@@ -1070,7 +1053,7 @@ const resources = {
           onePerDay: "Puedes reservar un turno por día.",
           slotSize: "Tú eliges cuántos invitados recibir, hasta lo que permite el turno. El tamaño puede variar de un día a otro.",
           eventDays: "Los días con un evento de PAWTX o marcados como no disponibles no se pueden reservar.",
-          noGuestInfo: "Después de reservar, PAWTX escribe a quién invitar. Lo verás en Mis reservas."
+          noGuestInfo: "Después de reservar, PAWTX escribe a quién invitar. Lo verás en Mis reservas, en este mismo teléfono o computadora."
         },
         myHeading: "Mis reservas",
         myEmpty: "Aún no tienes reservas. Elige un día verde para reservar un turno.",
@@ -1107,45 +1090,26 @@ const resources = {
         tooSmall: "No alcanza para {{count}}",
         inviteHeading: "A quién invitar",
         invitePending: "PAWTX escribirá aquí a quién invitar.",
-        signIn: {
-          title: "Inicia sesión en el calendario de Ramadán",
-          text: "Usa el usuario y la contraseña que te dio PAWTX.",
-          login: "Usuario",
+        unlock: {
+          title: "Calendario de Voluntarios de Ramadán",
+          text: "Escribe la contraseña que PAWTX te envió con este enlace.",
           password: "Contraseña",
-          submit: "Entrar",
-          signingIn: "Entrando…",
-          wrong: "El usuario o la contraseña no son correctos.",
+          submit: "Abrir el calendario",
+          opening: "Abriendo…",
+          wrong: "Esa contraseña no es correcta.",
           rateLimited: "Demasiados intentos. Espera unos minutos e inténtalo de nuevo.",
-          error: "No se pudo iniciar sesión. Inténtalo de nuevo.",
-          noAccount: "¿Aún no tienes usuario? Pídelo a PAWTX."
+          notOpen: "El calendario aún no está abierto. Vuelve pronto.",
+          error: "No se pudo abrir el calendario. Inténtalo de nuevo.",
+          remembered: "Este teléfono o computadora te recordará, así que solo escribes la contraseña una vez."
         },
-        signOut: "Cerrar sesión",
         details: {
-          heading: "Mi nombre y teléfono",
-          hint: "PAWTX los ve en tus reservas.",
-          needName: "Escribe tu nombre, para que PAWTX sepa quién reservó.",
+          heading: "Tu nombre",
+          hint: "PAWTX ve tu nombre y teléfono en tu reserva.",
           name: "Tu nombre",
-          phone: "Teléfono",
-          save: "Guardar",
-          saved: "Guardado.",
-          error: "No se pudo guardar. Inténtalo de nuevo."
-        },
-        password: {
-          heading: "Cambiar mi contraseña",
-          new: "Nueva contraseña",
-          repeat: "Repite la nueva contraseña",
-          save: "Guardar contraseña",
-          saved: "Tu contraseña se cambió.",
-          tooShort: "Usa al menos 8 caracteres.",
-          mismatch: "Las dos contraseñas no son iguales.",
-          error: "No se pudo cambiar la contraseña."
+          phone: "Teléfono (opcional)",
+          needName: "Escribe tu nombre primero."
         },
         gate: {
-          signInTitle: "Inicia sesión para ver el calendario",
-          signInText: "El calendario de Ramadán es para voluntarios de PAWTX. Inicia sesión con tu correo en el Portal de Voluntarios y vuelve aquí.",
-          signInButton: "Ir al Portal de Voluntarios",
-          noAccessTitle: "Tu cuenta aún no está en la lista de voluntarios",
-          noAccessText: "El calendario de Ramadán está abierto a los voluntarios aprobados de PAWTX. Si eres voluntario, comunícate con PAWTX y te agregaremos.",
           notReadyTitle: "El calendario de Ramadán aún no está listo",
           notReadyText: "Las fechas aún no se han fijado. Vuelve pronto.",
           loadError: "No se pudo cargar el calendario. Inténtalo de nuevo.",
@@ -1157,7 +1121,7 @@ const resources = {
           button: "Abrir el calendario"
         },
         errors: {
-          ramadan_no_access: "Tu cuenta no puede reservar en este calendario.",
+          ramadan_no_access: "La contraseña de este calendario cambió. Vuelve a cargar la página y escribe la nueva.",
           ramadan_not_configured: "Las fechas de Ramadán aún no se han fijado.",
           ramadan_not_a_ramadan_day: "Esta fecha no es un día de Ramadán.",
           ramadan_day_passed: "Este día ya pasó.",
@@ -1169,6 +1133,8 @@ const resources = {
           ramadan_cancel_closed: "Ya es tarde para cancelar esta reserva aquí. Comunícate con PAWTX.",
           ramadan_reservation_not_found: "Esta reserva ya no existe.",
           ramadan_invalid_guest_count: "Este turno no admite tantos invitados. Elige menos.",
+          ramadan_invalid_name: "Escribe tu nombre (al menos 2 letras). Si agregas un teléfono, necesita al menos 3 caracteres.",
+          ramadan_not_open: "El calendario aún no está abierto.",
           unauthenticated: "Vuelve a iniciar sesión, por favor.",
           generic: "Algo salió mal. Inténtalo de nuevo."
         }

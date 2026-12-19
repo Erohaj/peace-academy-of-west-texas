@@ -290,6 +290,17 @@ export const useAppStore = create<AppState>((set, get) => ({
         return;
       }
 
+      // An anonymous session is a browser that opened the Ramadan calendar link
+      // and nothing more: it has no profile, no shifts and no hours. To the
+      // rest of the site it is nobody, so the portal still offers sign-in.
+      if (session.user.is_anonymous) {
+        set((state) => {
+          const raw = { ...state.raw, profile: null, takenShiftIds: [], serviceLog: [] };
+          return { isLoggedIn: false, authStatus: 'ready', raw, ...derive(raw, state.language) };
+        });
+        return;
+      }
+
       const userId = session.user.id;
 
       try {

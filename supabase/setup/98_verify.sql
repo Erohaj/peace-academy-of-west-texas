@@ -14,7 +14,7 @@ with pawtx_tables(name) as (
          ('email_contacts'), ('email_campaigns'), ('email_campaign_recipients'),
          ('email_lists'), ('email_list_members'),
          ('ramadan_settings'), ('ramadan_days'), ('ramadan_calendar_events'),
-         ('ramadan_reservations'), ('ramadan_access')
+         ('ramadan_reservations'), ('ramadan_unlocked')
 ),
 -- Таблицы с персональными данными: заявки, подписи, часы, сертификаты, RSVP,
 -- донаты, обращения. Ни у одной не должно быть политики для роли anon —
@@ -42,13 +42,13 @@ private_tables(name) as (
          ('rate_limit_hits'), ('event_volunteers'),
          ('email_contacts'), ('email_campaigns'), ('email_campaign_recipients'),
          ('email_lists'), ('email_list_members'),
-         -- Календарь Рамадана закрыт целиком: его видят только вошедшие
-         -- волонтёры с доступом. В бронях — кто и когда принимает гостей, в
-         -- ramadan_access — адреса волонтёров. Настройки, дни и события сами
+         -- Календарь Рамадана закрыт целиком: его видят только браузеры,
+         -- которые ввели общий пароль, и админы. В бронях — имена и телефоны
+         -- волонтёров, в ramadan_unlocked — какие браузеры вошли. Настройки, дни и события сами
          -- по себе не секрет, но календарь обещан закрытым, и anon-политика
          -- на любой из них это обещание нарушила бы.
          ('ramadan_settings'), ('ramadan_days'), ('ramadan_calendar_events'),
-         ('ramadan_reservations'), ('ramadan_access')
+         ('ramadan_reservations'), ('ramadan_unlocked')
 ),
 expected(ord, name, want, got) as (
   select 1, 'Таблиц создано', '26',
@@ -366,7 +366,9 @@ expected(ord, name, want, got) as (
        join pg_namespace n on n.oid = p.pronamespace
       where n.nspname = 'public'
         and p.proname in ('has_ramadan_access', 'ramadan_reservation_map',
-                          'reserve_ramadan_slot', 'cancel_ramadan_reservation')
+                          'reserve_ramadan_slot', 'cancel_ramadan_reservation',
+                          'unlock_ramadan_calendar', 'admin_set_ramadan_password',
+                          'ramadan_password_status')
         and has_function_privilege('anon', p.oid, 'EXECUTE'))
   union all
   -- Два уникальных ограничения — последняя защита от двойной брони: один
@@ -380,6 +382,16 @@ expected(ord, name, want, got) as (
   -- «календарь не настроен».
   select 41, 'Даты Рамадана заданы', '1',
     (select count(*) from public.ramadan_settings)
+  union all
+  -- Хэш общего пароля не читается из браузера: SELECT на настройки выдан по
+  -- колонкам, без этой. Иначе пароль можно было бы подбирать у себя дома, без
+  -- ограничения попыток.
+  select 43, 'Хэш общего пароля не читается из браузера', '0',
+    (select count(*) from information_schema.column_privileges
+      where table_schema = 'public' and table_name = 'ramadan_settings'
+        and column_name = 'shared_password_hash'
+        and privilege_type in ('SELECT', 'UPDATE')
+        and grantee in ('anon', 'authenticated'))
 )
 select
   name    as "Проверка",

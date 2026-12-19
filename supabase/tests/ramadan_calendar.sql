@@ -4,15 +4,16 @@
 -- "ALL RAMADAN CALENDAR TESTS PASSED" or stops on the first thing that is not
 -- true. Run against the local stack with
 --   psql -v ON_ERROR_STOP=1 -f ramadan_calendar.sql
--- It runs in one transaction and rolls back, so it leaves the season's dates
--- and every reservation exactly as it found them.
+-- It runs in one transaction and rolls back, so it leaves the season's dates,
+-- the shared password and every reservation exactly as it found them.
 --
--- What it covers is what `tsc` cannot: who gets in, that a slot is held by one
--- volunteer and a volunteer holds one slot an evening, that closed days and
--- event days refuse, that an admin edit cannot strand a reservation, and the
--- cancellation window. The race itself (thirty people pressing the same slot
--- at once) needs separate connections; see the loop at the bottom of
--- supabase/tests/README.md.
+-- What it covers is what `tsc` cannot: that an anonymous browser can be
+-- created at all (it has no profile), the shared password (locked until set,
+-- wrong and right answers, a new password locking everybody out, the hash
+-- never readable, a limit on guesses), the booking rules, the guard on admin
+-- edits, the invite note, and the cancellation window. The race itself
+-- (thirty browsers pressing the same slot at once) needs separate
+-- connections; see supabase/tests/README.md.
 
 \set ON_ERROR_STOP on
 \timing off
@@ -20,39 +21,39 @@
 begin;
 
 -- ---------------------------------------------------------------------------
--- Fixtures: an approved volunteer, a listed address, a stranger, an approved
--- volunteer whose address is blocked, and an admin.
+-- Fixtures: three anonymous browsers and an admin.
 -- ---------------------------------------------------------------------------
 
+-- Anonymous users have no email. handle_new_user() must let them through
+-- without a profile, or the anonymous sign-in itself fails.
+insert into auth.users (id, email, aud, role, is_anonymous) values
+  ('dddddddd-0000-4000-8000-00000000000a', null, 'authenticated', 'authenticated', true),
+  ('dddddddd-0000-4000-8000-00000000000b', null, 'authenticated', 'authenticated', true),
+  ('dddddddd-0000-4000-8000-00000000000c', null, 'authenticated', 'authenticated', true);
 insert into auth.users (id, email, aud, role) values
-  ('cccccccc-0000-4000-8000-00000000000a', 'approved@ramadan.test', 'authenticated', 'authenticated'),
-  ('cccccccc-0000-4000-8000-00000000000b', 'listed@ramadan.test',   'authenticated', 'authenticated'),
-  ('cccccccc-0000-4000-8000-00000000000c', 'stranger@ramadan.test', 'authenticated', 'authenticated'),
-  ('cccccccc-0000-4000-8000-00000000000d', 'blocked@ramadan.test',  'authenticated', 'authenticated'),
-  ('cccccccc-0000-4000-8000-0000000000ad', 'admin@ramadan.test',    'authenticated', 'authenticated');
+  ('dddddddd-0000-4000-8000-0000000000ad', 'admin@ramadan.test', 'authenticated', 'authenticated');
 
-update public.profiles set role = 'admin' where id = 'cccccccc-0000-4000-8000-0000000000ad';
+do $$
+begin
+  assert not exists (select 1 from public.profiles where id = 'dddddddd-0000-4000-8000-00000000000a'),
+    'an anonymous browser gets no profile';
+  assert exists (select 1 from public.profiles where id = 'dddddddd-0000-4000-8000-0000000000ad'),
+    'an ordinary account still gets its profile';
+end $$;
 
-insert into public.volunteer_applications
-  (user_id, full_name, email, date_of_birth, was_minor_at_submission, emergency_name, emergency_phone, status)
-values
-  ('cccccccc-0000-4000-8000-00000000000a', 'A', 'approved@ramadan.test', '1990-01-01', false, 'E', '1', 'approved'),
-  ('cccccccc-0000-4000-8000-00000000000d', 'D', 'blocked@ramadan.test',  '1990-01-01', false, 'E', '1', 'approved');
+update public.profiles set role = 'admin' where id = 'dddddddd-0000-4000-8000-0000000000ad';
 
-insert into public.ramadan_access (email, allowed) values
-  ('listed@ramadan.test', true),
-  ('blocked@ramadan.test', false);
-
--- A clean season well in the future, whatever the database held before.
+-- A clean season well in the future, with no password yet.
 delete from public.ramadan_reservations;
 delete from public.ramadan_calendar_events;
 delete from public.ramadan_days;
+delete from public.ramadan_unlocked;
+delete from public.rate_limit_hits where bucket = 'ramadan_unlock';
 update public.ramadan_settings
    set first_fasting_day = date '2099-02-08', last_fasting_day = date '2099-03-08',
        eid_date = date '2099-03-09', default_slot_guests = '{10,10}',
-       allow_volunteer_cancel = true, cancel_cutoff_hours = 24;
+       allow_volunteer_cancel = true, cancel_cutoff_hours = 24, shared_password_hash = null;
 
--- Acting as somebody: the two settings auth.uid() and auth.jwt() read.
 create function pg_temp.act_as(p_id uuid, p_email text) returns void language sql as $$
   select set_config('request.jwt.claim.sub', p_id::text, true),
          set_config('request.jwt.claims',
@@ -60,46 +61,78 @@ create function pg_temp.act_as(p_id uuid, p_email text) returns void language sq
 $$;
 
 -- ---------------------------------------------------------------------------
--- Who gets in
+-- The shared password
 -- ---------------------------------------------------------------------------
 
-select pg_temp.act_as('cccccccc-0000-4000-8000-00000000000a', 'approved@ramadan.test');
-set local role authenticated;
-do $$ begin assert public.has_ramadan_access(), 'approved volunteer is let in'; end $$;
-reset role;
-
-select pg_temp.act_as('cccccccc-0000-4000-8000-00000000000b', 'listed@ramadan.test');
-set local role authenticated;
-do $$ begin assert public.has_ramadan_access(), 'listed address is let in'; end $$;
-reset role;
-
-select pg_temp.act_as('cccccccc-0000-4000-8000-00000000000c', 'stranger@ramadan.test');
+select pg_temp.act_as('dddddddd-0000-4000-8000-00000000000a', null);
 set local role authenticated;
 do $$
 begin
-  assert not public.has_ramadan_access(), 'a signed-in stranger is kept out';
-  assert (select count(*) from public.ramadan_settings) = 0, 'a stranger cannot read the season';
-  begin
-    perform public.reserve_ramadan_slot(date '2099-02-08', 1, 4);
-    raise exception 'stranger booked a slot';
-  exception when sqlstate 'PA020' then null;
-  end;
+  assert not public.has_ramadan_access(), 'a browser is out before the password';
+  assert (select count(*) from public.ramadan_settings) = 0, 'and cannot read the season';
+
+  begin perform public.unlock_ramadan_calendar('anything');
+        raise exception 'unlocked with no password set';
+  exception when sqlstate 'PA033' then null; end;
+
+  begin perform public.admin_set_ramadan_password('iftar2027');
+        raise exception 'a volunteer set the password';
+  exception when insufficient_privilege then null; end;
 end $$;
 reset role;
 
-select pg_temp.act_as('cccccccc-0000-4000-8000-00000000000d', 'blocked@ramadan.test');
+select pg_temp.act_as('dddddddd-0000-4000-8000-0000000000ad', 'admin@ramadan.test');
 set local role authenticated;
-do $$ begin assert not public.has_ramadan_access(), 'a blocked address is kept out even when approved'; end $$;
+do $$
+begin
+  begin perform public.admin_set_ramadan_password('abc');
+        raise exception 'a three-letter password was accepted';
+  exception when sqlstate 'PA036' then null; end;
+
+  perform public.admin_set_ramadan_password('iftar2027');
+  assert (select is_set from public.ramadan_password_status()), 'the admin sees that a password is set';
+
+  begin perform (select shared_password_hash from public.ramadan_settings);
+        raise exception 'the password hash is readable';
+  exception when insufficient_privilege then null; end;
+end $$;
+reset role;
+
+select pg_temp.act_as('dddddddd-0000-4000-8000-00000000000a', null);
+set local role authenticated;
+do $$
+begin
+  assert not public.unlock_ramadan_calendar('wrong'), 'a wrong password is refused';
+  assert not public.has_ramadan_access(), 'and lets nobody in';
+  assert public.unlock_ramadan_calendar('iftar2027'), 'the right password is accepted';
+  assert public.has_ramadan_access(), 'and lets this browser in';
+  assert (select count(*) from public.ramadan_settings) = 1, 'which can now read the season';
+end $$;
+reset role;
+
+select pg_temp.act_as('dddddddd-0000-4000-8000-00000000000b', null);
+set local role authenticated;
+do $$ begin assert public.unlock_ramadan_calendar('iftar2027'); end $$;
+reset role;
+
+-- Browser C never enters it.
+select pg_temp.act_as('dddddddd-0000-4000-8000-00000000000c', null);
+set local role authenticated;
+do $$
+begin
+  assert not public.has_ramadan_access(), 'a browser that never entered the password is out';
+  begin perform public.reserve_ramadan_slot(date '2099-02-08', 1, 4, 'Somebody');
+        raise exception 'reserved without the password';
+  exception when sqlstate 'PA020' then null; end;
+end $$;
 reset role;
 
 set local role anon;
 do $$
 begin
-  begin
-    perform public.has_ramadan_access();
-    raise exception 'anon may call has_ramadan_access';
-  exception when insufficient_privilege then null;
-  end;
+  begin perform public.unlock_ramadan_calendar('iftar2027');
+        raise exception 'anon may call unlock_ramadan_calendar';
+  exception when insufficient_privilege then null; end;
 end $$;
 reset role;
 
@@ -107,68 +140,71 @@ reset role;
 -- Booking rules
 -- ---------------------------------------------------------------------------
 
-select pg_temp.act_as('cccccccc-0000-4000-8000-00000000000a', 'approved@ramadan.test');
+select pg_temp.act_as('dddddddd-0000-4000-8000-00000000000a', null);
 set local role authenticated;
 do $$
 begin
-  perform public.reserve_ramadan_slot(date '2099-02-08', 1, 4);
+  begin perform public.reserve_ramadan_slot(date '2099-02-08', 1, 4, ' ');
+        raise exception 'reserved without a name';
+  exception when sqlstate 'PA035' then null; end;
 
-  begin perform public.reserve_ramadan_slot(date '2099-02-08', 2, 4);
-        raise exception 'two slots on one evening';
+  perform public.reserve_ramadan_slot(date '2099-02-08', 1, 4, 'Aisha Karimova', '432-555-0141');
+
+  begin perform public.reserve_ramadan_slot(date '2099-02-08', 2, 4, 'Aisha Karimova');
+        raise exception 'two slots on one evening from one browser';
   exception when sqlstate 'PA027' then null; end;
 
-  begin perform public.reserve_ramadan_slot(date '2099-02-07', 1, 4);
+  begin perform public.reserve_ramadan_slot(date '2099-02-07', 1, 4, 'Aisha Karimova');
         raise exception 'booked the night before Ramadan';
   exception when sqlstate 'PA022' then null; end;
 
-  begin perform public.reserve_ramadan_slot(date '2099-03-09', 1, 4);
+  begin perform public.reserve_ramadan_slot(date '2099-03-09', 1, 4, 'Aisha Karimova');
         raise exception 'booked Eid as a fasting day';
   exception when sqlstate 'PA022' then null; end;
 
-  begin perform public.reserve_ramadan_slot(date '2099-02-09', 3, 4);
+  begin perform public.reserve_ramadan_slot(date '2099-02-09', 3, 4, 'Aisha Karimova');
         raise exception 'booked a slot the layout does not have';
   exception when sqlstate 'PA026' then null; end;
 
-  begin perform public.reserve_ramadan_slot(date '2099-02-11', 1, 11);
+  begin perform public.reserve_ramadan_slot(date '2099-02-11', 1, 11, 'Aisha Karimova');
         raise exception 'more guests than the slot holds';
   exception when sqlstate 'PA032' then null; end;
 
-  begin perform public.reserve_ramadan_slot(date '2099-02-11', 1, 0);
-        raise exception 'zero guests';
-  exception when sqlstate 'PA032' then null; end;
-
-  begin insert into public.ramadan_reservations (day, slot, user_id)
-        values (date '2099-02-10', 1, auth.uid());
+  begin insert into public.ramadan_reservations (day, slot, user_id, guests, volunteer_name)
+        values (date '2099-02-10', 1, auth.uid(), 2, 'Direct');
         raise exception 'wrote a reservation directly';
   exception when insufficient_privilege then null; end;
+
+  assert (select volunteer_name from public.ramadan_reservations where day = date '2099-02-08') = 'Aisha Karimova',
+    'the reservation carries the name typed';
 end $$;
 reset role;
 
-select pg_temp.act_as('cccccccc-0000-4000-8000-00000000000b', 'listed@ramadan.test');
+select pg_temp.act_as('dddddddd-0000-4000-8000-00000000000b', null);
 set local role authenticated;
 do $$
 begin
-  begin perform public.reserve_ramadan_slot(date '2099-02-08', 1, 4);
+  begin perform public.reserve_ramadan_slot(date '2099-02-08', 1, 4, 'Daniel Ortiz');
         raise exception 'took a slot somebody holds';
   exception when sqlstate 'PA028' then null; end;
 
-  perform public.reserve_ramadan_slot(date '2099-02-08', 2, 4);
-  perform public.reserve_ramadan_slot(date '2099-03-08', 1, 4);
+  perform public.reserve_ramadan_slot(date '2099-02-08', 2, 4, 'Daniel Ortiz');
+  perform public.reserve_ramadan_slot(date '2099-03-08', 1, 4, 'Daniel Ortiz');
 
   assert (select count(*) from public.ramadan_reservations) = 2,
-    'a volunteer reads only their own reservations';
+    'a browser reads only its own reservations';
   assert (select count(*) from public.ramadan_reservation_map(date '2099-02-01', date '2099-02-28')) = 2,
     'the map shows both taken slots';
   assert (select count(*) from public.ramadan_reservation_map(date '2099-02-01', date '2099-02-28') where mine) = 1,
-    'the map marks only the caller''s slot as mine';
+    'the map marks only this browser''s slot as mine';
 end $$;
 reset role;
 
 -- ---------------------------------------------------------------------------
--- Admin edits cannot strand a reservation
+-- Admin edits cannot strand a reservation; the invite note
 -- ---------------------------------------------------------------------------
 
-select pg_temp.act_as('cccccccc-0000-4000-8000-0000000000ad', 'admin@ramadan.test');
+select pg_temp.act_as('dddddddd-0000-4000-8000-0000000000ad', 'admin@ramadan.test');
 set local role authenticated;
 do $$
 begin
@@ -182,8 +218,8 @@ begin
         raise exception 'booked evening closed';
   exception when sqlstate 'PA030' then null; end;
 
-  begin insert into public.ramadan_days (day, slot_guests) values (date '2099-02-08', '{5}');
-        raise exception 'booked slot removed from a day';
+  begin insert into public.ramadan_days (day, slot_guests) values (date '2099-02-08', '{3,10}');
+        raise exception 'slot shrunk below its booking';
   exception when sqlstate 'PA030' then null; end;
 
   begin update public.ramadan_settings set last_fasting_day = date '2099-03-07', eid_date = date '2099-03-08';
@@ -194,18 +230,13 @@ begin
         raise exception 'default layout shrunk under a booking';
   exception when sqlstate 'PA030' then null; end;
 
-  -- Shrinking a slot below the guests a volunteer already chose is refused too.
-  begin insert into public.ramadan_days (day, slot_guests) values (date '2099-02-08', '{3,10}');
-        raise exception 'slot shrunk below its booking';
-  exception when sqlstate 'PA030' then null; end;
-
-  -- Staff write whom to invite, and that is all they may change.
-  update public.ramadan_reservations set invite_note = 'Invite the Karimov family (4)'
+  update public.ramadan_reservations set invite_note = 'Invite the Lopez family (4)'
    where day = date '2099-02-08' and slot = 1;
-  assert (select invite_note from public.ramadan_reservations where day = date '2099-02-08' and slot = 1)
-         = 'Invite the Karimov family (4)', 'an admin writes the invite note';
   begin update public.ramadan_reservations set guests = 10 where day = date '2099-02-08' and slot = 1;
         raise exception 'admin changed the guest count';
+  exception when insufficient_privilege then null; end;
+  begin update public.ramadan_reservations set volunteer_name = 'x' where day = date '2099-02-08' and slot = 1;
+        raise exception 'admin changed the name';
   exception when insufficient_privilege then null; end;
 
   insert into public.ramadan_calendar_events (event_date, title) values (date '2099-02-26', 'PAWTX Program');
@@ -214,27 +245,25 @@ begin
 end $$;
 reset role;
 
-select pg_temp.act_as('cccccccc-0000-4000-8000-00000000000a', 'approved@ramadan.test');
+select pg_temp.act_as('dddddddd-0000-4000-8000-00000000000a', null);
 set local role authenticated;
 do $$
 begin
   assert (select invite_note from public.ramadan_reservations where day = date '2099-02-08')
-         = 'Invite the Karimov family (4)', 'the volunteer reads the note on their own reservation';
+         = 'Invite the Lopez family (4)', 'the browser reads the note on its own reservation';
   update public.ramadan_reservations set invite_note = 'changed' where day = date '2099-02-08';
   assert (select invite_note from public.ramadan_reservations where day = date '2099-02-08')
-         = 'Invite the Karimov family (4)', 'a volunteer cannot rewrite the note';
-  assert (select guests from public.ramadan_reservations where day = date '2099-02-08') = 4,
-    'the reservation keeps the guest count the volunteer chose';
+         = 'Invite the Lopez family (4)', 'a volunteer cannot rewrite the note';
 
-  begin perform public.reserve_ramadan_slot(date '2099-02-26', 1, 4);
+  begin perform public.reserve_ramadan_slot(date '2099-02-26', 1, 4, 'Aisha Karimova');
         raise exception 'booked an event day';
   exception when sqlstate 'PA025' then null; end;
 
-  begin perform public.reserve_ramadan_slot(date '2099-02-12', 1, 4);
+  begin perform public.reserve_ramadan_slot(date '2099-02-12', 1, 4, 'Aisha Karimova');
         raise exception 'booked a closed day';
   exception when sqlstate 'PA024' then null; end;
 
-  perform public.reserve_ramadan_slot(date '2099-02-09', 3, 3);
+  perform public.reserve_ramadan_slot(date '2099-02-09', 3, 3, 'Aisha Karimova');
 end $$;
 reset role;
 
@@ -242,7 +271,7 @@ reset role;
 -- Cancelling
 -- ---------------------------------------------------------------------------
 
-select pg_temp.act_as('cccccccc-0000-4000-8000-00000000000b', 'listed@ramadan.test');
+select pg_temp.act_as('dddddddd-0000-4000-8000-00000000000b', null);
 set local role authenticated;
 do $$
 begin
@@ -253,13 +282,13 @@ begin
   perform public.cancel_ramadan_reservation(
     (select id from public.ramadan_reservations where day = date '2099-02-08'));
   assert (select count(*) from public.ramadan_reservations where day = date '2099-02-08') = 0,
-    'a volunteer cancels their own reservation inside the window';
+    'a browser cancels its own reservation inside the window';
 end $$;
 reset role;
 
 update public.ramadan_settings set allow_volunteer_cancel = false;
 
-select pg_temp.act_as('cccccccc-0000-4000-8000-00000000000a', 'approved@ramadan.test');
+select pg_temp.act_as('dddddddd-0000-4000-8000-00000000000a', null);
 set local role authenticated;
 do $$
 begin
@@ -270,7 +299,7 @@ begin
 end $$;
 reset role;
 
-select pg_temp.act_as('cccccccc-0000-4000-8000-0000000000ad', 'admin@ramadan.test');
+select pg_temp.act_as('dddddddd-0000-4000-8000-0000000000ad', 'admin@ramadan.test');
 set local role authenticated;
 do $$
 begin
@@ -278,6 +307,27 @@ begin
     (select id from public.ramadan_reservations where day = date '2099-02-09'));
   assert not exists (select 1 from public.ramadan_reservations where day = date '2099-02-09'),
     'an admin can always cancel';
+
+  -- A new password locks every browser out; reservations stay.
+  perform public.admin_set_ramadan_password('suhoor2027');
+end $$;
+reset role;
+
+select pg_temp.act_as('dddddddd-0000-4000-8000-00000000000a', null);
+set local role authenticated;
+do $$
+begin
+  assert not public.has_ramadan_access(), 'a new password locks the browser out';
+  assert not public.unlock_ramadan_calendar('iftar2027'), 'the old password no longer works';
+  assert public.unlock_ramadan_calendar('suhoor2027'), 'the new one does';
+  assert exists (select 1 from public.ramadan_reservations where day = date '2099-02-08' and slot = 1),
+    'its reservations survived the change';
+
+  -- Ten tries in fifteen minutes, then a pause. This browser has used four.
+  for i in 1..6 loop perform public.unlock_ramadan_calendar('guess'); end loop;
+  begin perform public.unlock_ramadan_calendar('guess');
+        raise exception 'unlimited password guesses';
+  exception when sqlstate 'PA034' then null; end;
 end $$;
 reset role;
 

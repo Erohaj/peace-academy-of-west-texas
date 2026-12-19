@@ -1,32 +1,26 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertCircle, BarChart3, CalendarDays, CheckCircle2, KeyRound, ListChecks, Pencil, Plus, Settings, ShieldCheck, Trash2, UserPlus } from 'lucide-react';
+import { AlertCircle, BarChart3, CalendarDays, CheckCircle2, KeyRound, ListChecks, Pencil, Plus, Settings, ShieldCheck, Trash2 } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import { reportError } from '../../lib/api/errors';
 import {
   AdminRamadanReservation,
-  ApprovedVolunteer,
   cancelRamadanReservation,
   createRamadanEvent,
-  createVolunteerAccount,
-  deleteRamadanAccess,
   deleteRamadanEvent,
   fetchAllRamadanReservations,
-  fetchApprovedVolunteers,
-  fetchRamadanAccess,
   fetchRamadanData,
-  RamadanAccessEntry,
+  fetchRamadanPasswordStatus,
   RamadanEventInput,
-  saveRamadanAccess,
+  RamadanPasswordStatus,
   saveRamadanDay,
   saveRamadanInviteNote,
-  setVolunteerPassword,
+  setRamadanSharedPassword,
   updateRamadanEvent,
   updateRamadanSettings
 } from '../../lib/api/ramadan';
 import {
   addDays,
   daysBetween,
-  emailToLogin,
   dayInfo,
   formatIsoDate,
   indexRamadanData,
@@ -55,6 +49,8 @@ function adminError(error: ActionError): string {
       return 'Your session does not have admin rights. Sign in again.';
     case 'ramadan_reservation_not_found':
       return 'That reservation no longer exists.';
+    case 'ramadan_invalid_password':
+      return 'The password must be 6 to 72 characters.';
     case 'ramadan_not_configured':
       return 'The Ramadan settings row is missing. Has the migration been applied?';
     default:
@@ -119,7 +115,7 @@ export const RamadanAdmin: React.FC = () => {
     { id: 'season', label: 'Dates & slots', icon: Settings },
     { id: 'days', label: 'Days', icon: CalendarDays },
     { id: 'events', label: 'PAWTX events', icon: ListChecks },
-    { id: 'access', label: 'Volunteer access', icon: ShieldCheck }
+    { id: 'access', label: 'Shared password', icon: ShieldCheck }
   ];
 
   return (
@@ -127,8 +123,8 @@ export const RamadanAdmin: React.FC = () => {
       <div className="bg-aged-paper rounded-2xl p-6 border border-warm-taupe">
         <h2 className="text-xl font-serif font-bold">Ramadan Volunteer Calendar</h2>
         <p className="text-xs text-charcoal mt-1">
-          Volunteers sign in at pawtx.org/#ramadan with the login and password you make for them (Volunteer
-          access tab), choose how many guests they will invite, and reserve evenings. You then write on each
+          Send everyone the link pawtx.org/#ramadan and the shared password (Shared password tab). Volunteers
+          choose how many guests they will invite, pick evenings and type their name. You then write on each
           reservation whom to invite (Overview tab). All dates are Odessa (America/Chicago) dates.
         </p>
         <div className="flex flex-wrap gap-2 mt-4">
@@ -225,7 +221,7 @@ const OverviewTab: React.FC<{ data: RamadanData; reservations: AdminRamadanReser
   }, [data, days, index, reservations, today]);
 
   const cancel = (r: AdminRamadanReservation) => {
-    const who = r.fullName || r.email || 'this volunteer';
+    const who = r.volunteerName;
     if (!window.confirm(`Cancel ${who}'s reservation on ${dateLabel(r.day)}, slot ${r.slot}? They are not notified automatically.`)) return;
     void run(() => cancelRamadanReservation(r.id), `Cancelled ${who}'s reservation on ${dateLabel(r.day)}.`);
   };
@@ -257,7 +253,7 @@ const OverviewTab: React.FC<{ data: RamadanData; reservations: AdminRamadanReser
               <th className="px-4 py-3">Slot</th>
               <th className="px-4 py-3">Guests</th>
               <th className="px-4 py-3">Volunteer</th>
-              <th className="px-4 py-3">Contact</th>
+              <th className="px-4 py-3">Phone</th>
               <th className="px-4 py-3">Whom to invite</th>
               <th className="px-4 py-3" />
             </tr>
@@ -281,11 +277,8 @@ const OverviewTab: React.FC<{ data: RamadanData; reservations: AdminRamadanReser
                     {r.guests}
                     {capacity ? <span className="text-xs text-charcoal"> / {capacity}</span> : null}
                   </td>
-                  <td className="px-4 py-3 font-bold">{r.fullName || (r.email ? emailToLogin(r.email) : '—')}</td>
-                  <td className="px-4 py-3 text-xs">
-                    {r.email && <div>{emailToLogin(r.email)}</div>}
-                    {r.phone && <div className="text-charcoal">{r.phone}</div>}
-                  </td>
+                  <td className="px-4 py-3 font-bold">{r.volunteerName}</td>
+                  <td className="px-4 py-3 text-xs whitespace-nowrap">{r.volunteerPhone || '—'}</td>
                   <td className="px-4 py-3 min-w-[220px]">
                     <InviteNoteEditor reservation={r} run={run} />
                   </td>
@@ -329,7 +322,7 @@ const InviteNoteEditor: React.FC<{ reservation: AdminRamadanReservation; run: Ru
           onClick={() =>
             void run(
               () => saveRamadanInviteNote(reservation.id, value.trim() || null),
-              `Saved whom ${reservation.fullName || 'the volunteer'} should invite on ${dateLabel(reservation.day)}. They can see it now.`
+              `Saved whom ${reservation.volunteerName} should invite on ${dateLabel(reservation.day)}. They can see it now.`
             )
           }
           className="text-xs font-bold text-ramadan-navy hover:underline cursor-pointer"
@@ -573,7 +566,7 @@ const DaysTab: React.FC<{ data: RamadanData; reservations: AdminRamadanReservati
                     <div className="font-bold">{byDay.get(iso)?.length ?? 0} / {layout.length}</div>
                     {(byDay.get(iso) ?? []).map((r) => (
                       <div key={r.id} className="text-charcoal whitespace-nowrap">
-                        Slot {r.slot}: {r.fullName || (r.email ? emailToLogin(r.email) : '—')} ({r.guests})
+                        Slot {r.slot}: {r.volunteerName} ({r.guests})
                       </div>
                     ))}
                   </td>
@@ -745,29 +738,19 @@ const EventsTab: React.FC<{ events: RamadanCalendarEvent[]; settings: RamadanSet
 };
 
 // ---------------------------------------------------------------------------
-// Access: approved volunteers, added addresses, blocks
+// The shared password
 // ---------------------------------------------------------------------------
 
 const AccessTab: React.FC<{ run: Run }> = ({ run }) => {
-  const [entries, setEntries] = useState<RamadanAccessEntry[]>([]);
-  const [approved, setApproved] = useState<ApprovedVolunteer[]>([]);
-  const [email, setEmail] = useState('');
-  const [note, setNote] = useState('');
-  const [error, setError] = useState<string | null>(null);
-  const [account, setAccount] = useState({ fullName: '', phone: '', login: '', password: '' });
-  const [created, setCreated] = useState<{ login: string; password: string } | null>(null);
-  const [passwordFor, setPasswordFor] = useState<string | null>(null);
-  const [newPassword, setNewPassword] = useState('');
+  const [status, setStatus] = useState<RamadanPasswordStatus | null>(null);
+  const [password, setPassword] = useState('');
+  const [justSet, setJustSet] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const [list, people] = await Promise.all([fetchRamadanAccess(), fetchApprovedVolunteers()]);
-      setEntries(list);
-      setApproved(people);
-      setError(null);
-    } catch (err) {
-      reportError('Ramadan access list failed to load', err);
-      setError('Could not load the access list.');
+      setStatus(await fetchRamadanPasswordStatus());
+    } catch (error) {
+      reportError('Ramadan password status failed to load', error);
     }
   }, []);
 
@@ -775,211 +758,82 @@ const AccessTab: React.FC<{ run: Run }> = ({ run }) => {
     void load();
   }, [load]);
 
-  const blocked = new Set(entries.filter((e) => !e.allowed).map((e) => e.email));
-  const act = async (action: () => Promise<void>, success: string) => {
-    await run(action, success);
-    await load();
-  };
-
-  const add = (e: React.FormEvent) => {
+  const save = async (e: React.FormEvent) => {
     e.preventDefault();
-    const address = email.trim().toLowerCase();
-    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(address)) {
-      setError('Enter a valid email address.');
+    const value = password.trim();
+    if (value.length < 6) return;
+    if (
+      status?.isSet &&
+      !window.confirm('Change the shared password? Everyone will have to enter the new one. Reservations already made stay.')
+    ) {
       return;
     }
-    setEmail('');
-    setNote('');
-    void act(() => saveRamadanAccess(address, true, note.trim() || null), `${address} can now open the calendar once they sign in with that address.`);
-  };
-
-  const createAccount = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    setCreated(null);
-    const login = account.login.trim().toLowerCase();
-    const ok = await run(
-      () => createVolunteerAccount(account.fullName.trim(), login, account.password, account.phone.trim()).then(() => undefined),
-      `Account made for ${account.fullName.trim()}. Give them the login and password below.`
-    );
+    const ok = await run(() => setRamadanSharedPassword(value), 'Shared password saved. Send it to the volunteers with the link.');
     if (ok) {
-      setCreated({ login, password: account.password });
-      setAccount({ fullName: '', phone: '', login: '', password: '' });
+      setJustSet(value);
+      setPassword('');
     }
     await load();
-  };
-
-  const savePassword = async (login: string) => {
-    const ok = await run(
-      () => setVolunteerPassword(login, newPassword).then(() => undefined),
-      `New password set for ${login}. Give it to them; it is not sent anywhere.`
-    );
-    if (ok) {
-      setPasswordFor(null);
-      setNewPassword('');
-    }
   };
 
   return (
     <div className="space-y-6">
-      {error && <p className="text-sm text-red-700">{error}</p>}
-
-      <form onSubmit={createAccount} className="bg-white rounded-2xl border border-warm-taupe p-6 space-y-3">
-        <h3 className="font-bold text-sm flex items-center gap-2"><KeyRound className="w-4 h-4" /> Make a volunteer login</h3>
+      <div className="bg-white rounded-2xl border border-warm-taupe p-6 space-y-3">
+        <h3 className="font-bold text-sm flex items-center gap-2">
+          <KeyRound className="w-4 h-4" /> Shared password
+        </h3>
         <p className="text-xs text-charcoal">
-          Volunteers sign in to the calendar with a login and password. Nothing is emailed: you give them these
-          yourself. The login can be a simple username (letters, digits, dots, dashes) or their email address. The
-          name and phone are what you see on their reservations; the volunteer can correct both after signing in.
+          Everyone gets the same link, <strong>pawtx.org/#ramadan</strong>, and the same password. Nothing is emailed;
+          you send both yourself. Volunteers type their own name when they reserve. Anyone who knows the password can
+          reserve under any name, so share it only with your volunteers. Changing it locks everyone out until they
+          enter the new one; their reservations stay.
         </p>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <input required className="pawtx-field" placeholder="Full name" maxLength={120} value={account.fullName}
-            onChange={(e) => setAccount({ ...account, fullName: e.target.value })} />
-          <input type="tel" className="pawtx-field" placeholder="Phone (optional)" maxLength={40} value={account.phone}
-            onChange={(e) => setAccount({ ...account, phone: e.target.value })} />
-          <input required className="pawtx-field" placeholder="Login, e.g. aisha.k" autoCapitalize="none" spellCheck={false}
-            value={account.login} onChange={(e) => setAccount({ ...account, login: e.target.value })} />
-          <div className="flex gap-2">
-            <input required minLength={8} maxLength={72} className="pawtx-field" placeholder="Password (8+ characters)"
-              value={account.password} onChange={(e) => setAccount({ ...account, password: e.target.value })} />
-            <button type="button" onClick={() => setAccount({ ...account, password: makePassword() })}
-              className="shrink-0 px-3 rounded-lg border border-warm-taupe text-xs font-bold cursor-pointer hover:bg-parchment">
-              Make one
-            </button>
-          </div>
-        </div>
-        <button type="submit" className="bg-ramadan-navy hover:bg-ramadan-navy-deep text-white px-5 py-2 rounded-full text-xs font-bold uppercase tracking-widest cursor-pointer">
-          Make login
-        </button>
-        {created && (
+        <p className="text-sm">
+          {status === null
+            ? 'Loading…'
+            : status.isSet
+              ? `A password is set. ${status.browsersIn} ${status.browsersIn === 1 ? 'browser has' : 'browsers have'} entered it.`
+              : 'No password is set yet, so volunteers cannot open the calendar.'}
+        </p>
+        <form onSubmit={save} className="flex flex-wrap gap-2">
+          <input
+            className="pawtx-field flex-1 min-w-[200px]"
+            minLength={6}
+            maxLength={72}
+            placeholder={status?.isSet ? 'New shared password (6+ characters)' : 'Shared password (6+ characters)'}
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+          />
+          <button
+            type="button"
+            onClick={() => setPassword(makePassword())}
+            className="px-3 rounded-lg border border-warm-taupe text-xs font-bold cursor-pointer hover:bg-parchment"
+          >
+            Make one
+          </button>
+          <button
+            type="submit"
+            disabled={password.trim().length < 6}
+            className="bg-ramadan-navy hover:bg-ramadan-navy-deep text-white px-5 py-2 rounded-full text-xs font-bold uppercase tracking-widest cursor-pointer disabled:opacity-50"
+          >
+            {status?.isSet ? 'Change password' : 'Set password'}
+          </button>
+        </form>
+        {justSet && (
           <div className="rounded-xl bg-ramadan-green-soft border border-ramadan-green/30 p-4 text-sm">
-            <div>Login: <strong className="font-mono">{created.login}</strong></div>
-            <div>Password: <strong className="font-mono">{created.password}</strong></div>
-            <div className="text-xs text-charcoal mt-1">Shown once. They sign in at pawtx.org/#ramadan and can change the password there.</div>
+            <div>
+              Link: <strong className="font-mono">pawtx.org/#ramadan</strong>
+            </div>
+            <div>
+              Password: <strong className="font-mono">{justSet}</strong>
+            </div>
+            <div className="text-xs text-charcoal mt-1">Shown once. Only a scrambled copy is kept.</div>
           </div>
         )}
-      </form>
-
-      <form onSubmit={add} className="bg-white rounded-2xl border border-warm-taupe p-6 space-y-3">
-        <h3 className="font-bold text-sm flex items-center gap-2"><UserPlus className="w-4 h-4" /> Give someone access</h3>
-        <p className="text-xs text-charcoal">
-          Logins made above are added here automatically. Admins and volunteers with an approved application are let
-          in too. You can also let in an existing account by the email address it signs in with.
-        </p>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <input type="email" required className="pawtx-field" placeholder="name@example.com" value={email} onChange={(e) => setEmail(e.target.value)} />
-          <input className="pawtx-field sm:col-span-2" maxLength={300} placeholder="Note (optional), e.g. family host from the mosque" value={note} onChange={(e) => setNote(e.target.value)} />
-        </div>
-        <button type="submit" className="bg-ramadan-navy hover:bg-ramadan-navy-deep text-white px-5 py-2 rounded-full text-xs font-bold uppercase tracking-widest cursor-pointer">
-          Add
-        </button>
-      </form>
-
-      <div className="bg-white rounded-2xl border border-warm-taupe p-6">
-        <h3 className="font-bold text-sm mb-3">Added by an admin ({entries.length})</h3>
-        {entries.length === 0 ? (
-          <p className="text-sm text-charcoal">Nobody added yet.</p>
-        ) : (
-          <ul className="divide-y divide-warm-taupe">
-            {entries.map((entry) => (
-              <li key={entry.email} className="py-2 flex flex-wrap items-center gap-3 text-sm">
-                <span className="flex-1 min-w-0 break-all">{emailToLogin(entry.email)}</span>
-                {entry.note && <span className="text-xs text-charcoal">{entry.note}</span>}
-                <span className={`text-xs font-bold ${entry.allowed ? 'text-ramadan-green' : 'text-red-700'}`}>
-                  {entry.allowed ? 'Allowed' : 'Blocked'}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => void act(() => saveRamadanAccess(entry.email, !entry.allowed, entry.note), entry.allowed ? `${entry.email} blocked.` : `${entry.email} allowed.`)}
-                  className="text-xs font-bold text-ramadan-navy hover:underline cursor-pointer"
-                >
-                  {entry.allowed ? 'Block' : 'Allow'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPasswordFor(passwordFor === entry.email ? null : entry.email);
-                    setNewPassword('');
-                  }}
-                  className="text-xs font-bold text-ramadan-navy hover:underline cursor-pointer"
-                >
-                  New password
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void act(() => deleteRamadanAccess(entry.email), `${entry.email} removed from the list.`)}
-                  className="text-xs font-bold text-red-700 hover:underline cursor-pointer"
-                >
-                  Remove
-                </button>
-                {passwordFor === entry.email && (
-                  <div className="basis-full flex flex-wrap gap-2 pt-2">
-                    <input
-                      minLength={8}
-                      maxLength={72}
-                      className="pawtx-field flex-1 min-w-[180px]"
-                      placeholder="New password (8+ characters)"
-                      value={newPassword}
-                      onChange={(e) => setNewPassword(e.target.value)}
-                    />
-                    <button type="button" onClick={() => setNewPassword(makePassword())}
-                      className="px-3 rounded-lg border border-warm-taupe text-xs font-bold cursor-pointer hover:bg-parchment">
-                      Make one
-                    </button>
-                    <button
-                      type="button"
-                      disabled={newPassword.length < 8}
-                      onClick={() => void savePassword(emailToLogin(entry.email))}
-                      className="bg-ramadan-navy text-white px-4 py-2 rounded-full text-xs font-bold uppercase tracking-wider cursor-pointer disabled:opacity-50"
-                    >
-                      Set password
-                    </button>
-                    {newPassword.length >= 8 && (
-                      <span className="basis-full text-xs text-charcoal">Give them this password: <strong className="font-mono">{newPassword}</strong></span>
-                    )}
-                  </div>
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
       </div>
-
-      <div className="bg-white rounded-2xl border border-warm-taupe p-6">
-        <h3 className="font-bold text-sm mb-1">Approved volunteers ({approved.length})</h3>
-        <p className="text-xs text-charcoal mb-3">
-          These volunteers have access through their approved application. Blocking one keeps them out of the calendar only.
-        </p>
-        {approved.length === 0 ? (
-          <p className="text-sm text-charcoal">No approved applications yet.</p>
-        ) : (
-          <ul className="divide-y divide-warm-taupe">
-            {approved.map((person) => {
-              const isBlocked = blocked.has(person.email);
-              return (
-                <li key={person.email} className="py-2 flex flex-wrap items-center gap-3 text-sm">
-                  <span className="font-bold">{person.fullName}</span>
-                  <span className="flex-1 min-w-0 text-charcoal break-all">{person.email}</span>
-                  <span className={`text-xs font-bold ${isBlocked ? 'text-red-700' : 'text-ramadan-green'}`}>
-                    {isBlocked ? 'Blocked' : 'Has access'}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void act(
-                        () => (isBlocked ? deleteRamadanAccess(person.email) : saveRamadanAccess(person.email, false, 'Blocked by admin')),
-                        isBlocked ? `${person.fullName} has access again.` : `${person.fullName} is blocked from the calendar.`
-                      )
-                    }
-                    className="text-xs font-bold text-ramadan-navy hover:underline cursor-pointer"
-                  >
-                    {isBlocked ? 'Unblock' : 'Block'}
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </div>
+      <p className="text-xs text-charcoal">
+        Admins do not need the shared password: signing in through the Volunteer Portal is enough to open the calendar.
+      </p>
     </div>
   );
 };

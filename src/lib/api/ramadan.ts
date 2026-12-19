@@ -2,7 +2,6 @@ import type { Tables } from '../database.types';
 import { requireSupabase } from '../supabaseClient';
 import {
   addDays,
-  loginToEmail,
   RamadanCalendarEvent,
   RamadanData,
   RamadanDayOverride,
@@ -14,7 +13,7 @@ import {
  * Data access for the Ramadan volunteer calendar.
  *
  * Every function throws the PostgrestError it gets; the calendar turns the
- * code into a message with toActionError (PA020-PA031, see errors.ts). None of
+ * code into a message with toActionError (PA020-PA036, see errors.ts). None of
  * them checks a rule the database already checks — whether a slot is free,
  * whether a day is closed — because what this browser read when the page
  * loaded is exactly what two volunteers looking at the same slot both see.
@@ -24,7 +23,13 @@ type SettingsRow = Tables<'ramadan_settings'>;
 type DayRow = Tables<'ramadan_days'>;
 type EventRow = Tables<'ramadan_calendar_events'>;
 type ReservationRow = Tables<'ramadan_reservations'>;
-type AccessRow = Tables<'ramadan_access'>;
+
+/**
+ * Every column of ramadan_settings a browser may read. Not '*': the password
+ * hash column is withheld from SELECT, and PostgREST refuses '*' for that.
+ */
+const RAMADAN_SETTINGS_COLUMNS =
+  'id, first_fasting_day, last_fasting_day, eid_date, default_slot_guests, allow_volunteer_cancel, cancel_cutoff_hours, password_version, updated_at, updated_by';
 
 function mapSettings(row: SettingsRow): RamadanSettings {
   return {
@@ -57,15 +62,17 @@ function mapReservation(row: ReservationRow): RamadanReservation {
     day: row.day,
     slot: row.slot,
     guests: row.guests,
+    volunteerName: row.volunteer_name,
+    volunteerPhone: row.volunteer_phone,
     inviteNote: row.invite_note,
     createdAt: row.created_at
   };
 }
 
 /**
- * Whether the signed-in account may open the calendar. Asked of the database
- * because the answer depends on rows this account cannot read (the access
- * list, other people's applications).
+ * Whether this browser may open the calendar: an admin, or a browser that
+ * entered the current shared password. Asked of the database because the
+ * answer depends on rows a browser cannot read.
  */
 export async function hasRamadanAccess(): Promise<boolean> {
   const { data, error } = await requireSupabase().rpc('has_ramadan_access');
@@ -81,11 +88,14 @@ export async function hasRamadanAccess(): Promise<boolean> {
 export async function fetchRamadanData(userId: string): Promise<RamadanData | null> {
   const client = requireSupabase();
 
-  const settingsResult = await client.from('ramadan_settings').select('*').maybeSingle();
+  const settingsResult = await client
+    .from('ramadan_settings')
+    .select(RAMADAN_SETTINGS_COLUMNS)
+    .maybeSingle();
   if (settingsResult.error) throw settingsResult.error;
   if (!settingsResult.data) return null;
 
-  const settings = mapSettings(settingsResult.data);
+  const settings = mapSettings(settingsResult.data as SettingsRow);
   const from = addDays(settings.firstFastingDay, -45);
   const to = addDays(settings.eidDate, 45);
 
@@ -123,11 +133,19 @@ export async function fetchRamadanData(userId: string): Promise<RamadanData | nu
   };
 }
 
-export async function reserveRamadanSlot(day: string, slot: number, guests: number): Promise<RamadanReservation> {
+export async function reserveRamadanSlot(
+  day: string,
+  slot: number,
+  guests: number,
+  name: string,
+  phone: string
+): Promise<RamadanReservation> {
   const { data, error } = await requireSupabase().rpc('reserve_ramadan_slot', {
     p_day: day,
     p_slot: slot,
-    p_guests: guests
+    p_guests: guests,
+    p_name: name.trim(),
+    p_phone: phone.trim() || null
   });
   if (error) throw error;
   return mapReservation(data as ReservationRow);
@@ -139,34 +157,52 @@ export async function cancelRamadanReservation(id: string): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
-// Password sign-in
+// The shared password
 // ---------------------------------------------------------------------------
 
-export type PasswordSignInResult = 'ok' | 'wrong' | 'rate_limited' | 'network';
-
 /**
- * Signs in with the login and password an admin gave the volunteer. The
- * store's auth listener picks up the session, exactly as it does after a
- * magic link, so nothing else needs to happen here.
+ * Who this browser is signed in as, if at all. The calendar reads the session
+ * itself rather than the store, because the store treats an anonymous session
+ * as signed out (it has no profile).
  */
-export async function signInWithPassword(login: string, password: string): Promise<PasswordSignInResult> {
-  const { error } = await requireSupabase().auth.signInWithPassword({
-    email: loginToEmail(login),
-    password
-  });
-  if (!error) return 'ok';
-  console.error('[PAWTX] Password sign-in failed', error);
-  if (error.status === 429) return 'rate_limited';
-  // Supabase answers 400 "Invalid login credentials" for both an unknown login
-  // and a wrong password, and that is the right thing to tell the person.
-  if (error.status === 400) return 'wrong';
-  return 'network';
+export async function currentRamadanUser(): Promise<{ id: string; isAnonymous: boolean } | null> {
+  const { data } = await requireSupabase().auth.getSession();
+  const user = data.session?.user;
+  return user ? { id: user.id, isAnonymous: user.is_anonymous === true } : null;
 }
 
-/** The signed-in person changes their own password. */
-export async function changeMyPassword(password: string): Promise<void> {
-  const { error } = await requireSupabase().auth.updateUser({ password });
-  if (error) throw error;
+export type UnlockResult = 'ok' | 'wrong' | 'not_open' | 'rate_limited' | 'network';
+
+/**
+ * Trades the shared password for access. A browser with no session first
+ * signs in anonymously (Supabase Auth → Anonymous sign-ins must be on): that
+ * gives it an identity of its own, with no email and no password, which is
+ * what keeps "my reservations" and the one-slot-per-evening rule per browser.
+ */
+export async function unlockRamadanCalendar(password: string): Promise<UnlockResult> {
+  const client = requireSupabase();
+  try {
+    const { data } = await client.auth.getSession();
+    if (!data.session) {
+      const { error } = await client.auth.signInAnonymously();
+      if (error) {
+        console.error('[PAWTX] Anonymous sign-in failed', error);
+        return error.status === 429 ? 'rate_limited' : 'network';
+      }
+    }
+
+    const { data: ok, error } = await client.rpc('unlock_ramadan_calendar', { p_password: password });
+    if (error) {
+      console.error('[PAWTX] Ramadan unlock failed', error);
+      if (error.code === 'PA033') return 'not_open';
+      if (error.code === 'PA034') return 'rate_limited';
+      return 'network';
+    }
+    return ok === true ? 'ok' : 'wrong';
+  } catch (error) {
+    console.error('[PAWTX] Ramadan unlock failed', error);
+    return 'network';
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -248,130 +284,37 @@ export async function saveRamadanInviteNote(id: string, note: string | null): Pr
   if (error) throw error;
 }
 
-/**
- * Creates a password account (admin only, through the
- * ramadan-volunteer-account Edge Function, which also puts it on the access
- * list), or sets a new password on one. Throws an Error carrying the
- * function's own plain-English message.
- */
-async function callAccountFunction(body: Record<string, string>): Promise<{ email: string }> {
-  const { data, error } = await requireSupabase().functions.invoke('ramadan-volunteer-account', { body });
-  if (error) {
-    let message = 'The account could not be changed.';
-    try {
-      const detail = await (error as { context?: Response }).context?.json();
-      if (detail?.error) message = detail.error;
-    } catch {
-      // keep the generic message
-    }
-    throw new Error(message);
-  }
-  return data as { email: string };
-}
-
-export function createVolunteerAccount(fullName: string, login: string, password: string, phone = '') {
-  return callAccountFunction({ action: 'create', fullName, login, password, phone });
-}
-
-export function setVolunteerPassword(login: string, password: string) {
-  return callAccountFunction({ action: 'set_password', login, password });
-}
-
 export interface AdminRamadanReservation extends RamadanReservation {
   userId: string;
-  fullName: string | null;
-  email: string | null;
-  phone: string | null;
 }
 
-/** Every reservation with the volunteer's profile. Admins only, by RLS. */
+/** Every reservation, with the name and phone each volunteer typed. Admins only, by RLS. */
 export async function fetchAllRamadanReservations(): Promise<AdminRamadanReservation[]> {
   const { data, error } = await requireSupabase()
     .from('ramadan_reservations')
-    .select('*, profiles(full_name, email, phone)')
+    .select('*')
     .order('day', { ascending: true })
     .order('slot', { ascending: true });
   if (error) throw error;
-
-  type Joined = ReservationRow & {
-    profiles: { full_name: string | null; email: string; phone: string | null } | null;
-  };
-
-  return ((data ?? []) as unknown as Joined[]).map((row) => ({
-    ...mapReservation(row),
-    userId: row.user_id,
-    fullName: row.profiles?.full_name ?? null,
-    email: row.profiles?.email ?? null,
-    phone: row.profiles?.phone ?? null
-  }));
+  return ((data ?? []) as ReservationRow[]).map((row) => ({ ...mapReservation(row), userId: row.user_id }));
 }
 
-export interface RamadanAccessEntry {
-  email: string;
-  allowed: boolean;
-  note: string | null;
-  createdAt: string;
+export interface RamadanPasswordStatus {
+  isSet: boolean;
+  version: number;
+  /** Browsers that have entered the current password. */
+  browsersIn: number;
 }
 
-export async function fetchRamadanAccess(): Promise<RamadanAccessEntry[]> {
-  const { data, error } = await requireSupabase()
-    .from('ramadan_access')
-    .select('*')
-    .order('email', { ascending: true });
+export async function fetchRamadanPasswordStatus(): Promise<RamadanPasswordStatus | null> {
+  const { data, error } = await requireSupabase().rpc('ramadan_password_status');
   if (error) throw error;
-  return ((data ?? []) as AccessRow[]).map((row) => ({
-    email: row.email,
-    allowed: row.allowed,
-    note: row.note,
-    createdAt: row.created_at
-  }));
+  const row = (data ?? [])[0];
+  return row ? { isSet: row.is_set, version: row.password_version, browsersIn: row.browsers_in } : null;
 }
 
-export async function saveRamadanAccess(email: string, allowed: boolean, note: string | null): Promise<void> {
-  const { error } = await requireSupabase()
-    .from('ramadan_access')
-    .upsert({ email: email.trim().toLowerCase(), allowed, note });
+/** Admin only. Locks out every browser that entered the previous password. */
+export async function setRamadanSharedPassword(password: string): Promise<void> {
+  const { error } = await requireSupabase().rpc('admin_set_ramadan_password', { p_password: password });
   if (error) throw error;
-}
-
-export async function deleteRamadanAccess(email: string): Promise<void> {
-  const { error } = await requireSupabase().from('ramadan_access').delete().eq('email', email);
-  if (error) throw error;
-}
-
-export interface ApprovedVolunteer {
-  userId: string | null;
-  fullName: string;
-  email: string;
-}
-
-/**
- * Volunteers whose application is approved — the ones who are let in without
- * being on the access list. One entry per address, newest application first.
- */
-export async function fetchApprovedVolunteers(): Promise<ApprovedVolunteer[]> {
-  const { data, error } = await requireSupabase()
-    .from('volunteer_applications')
-    // The account's own address, not the one typed on the form: the access
-    // check reads the address the account signs in with, so that is the one
-    // a block has to name. Hinted by FK, because reviewed_by is a second path
-    // from this table to profiles.
-    .select('user_id, full_name, email, created_at, account:profiles!volunteer_applications_user_id_fkey(email)')
-    .eq('status', 'approved')
-    .order('created_at', { ascending: false });
-  if (error) throw error;
-
-  type Joined = { user_id: string | null; full_name: string; email: string; account: { email: string } | null };
-
-  const seen = new Set<string>();
-  const result: ApprovedVolunteer[] = [];
-  for (const row of (data ?? []) as unknown as Joined[]) {
-    // An application whose account was deleted lets nobody in.
-    if (!row.user_id) continue;
-    const email = (row.account?.email ?? row.email).toLowerCase();
-    if (seen.has(email)) continue;
-    seen.add(email);
-    result.push({ userId: row.user_id, fullName: row.full_name, email });
-  }
-  return result.sort((a, b) => a.fullName.localeCompare(b.fullName));
 }

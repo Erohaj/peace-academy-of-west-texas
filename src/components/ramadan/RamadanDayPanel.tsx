@@ -13,6 +13,10 @@ interface RamadanDayPanelProps {
   /** How many guests the volunteer said they will invite (step 1). */
   guestCount: number;
   onGuestCountChange: (n: number) => void;
+  /** The name (and phone) the reservation goes under, typed here. */
+  name: string;
+  phone: string;
+  onDetailsChange: (name: string, phone: string) => void;
   /** Admins only: who holds each slot of this day. */
   holders?: Map<number, SlotHolder>;
   message: { kind: 'success' | 'error'; text: string } | null;
@@ -33,6 +37,9 @@ export const RamadanDayPanel: React.FC<RamadanDayPanelProps> = ({
   busy,
   guestCount,
   onGuestCountChange,
+  name,
+  phone,
+  onDetailsChange,
   holders,
   message,
   onReserve,
@@ -102,9 +109,37 @@ export const RamadanDayPanel: React.FC<RamadanDayPanelProps> = ({
         )}
 
         {!mine && (
-          <div className="rounded-xl bg-porcelain border border-warm-taupe p-3">
-            <div className="text-xs font-bold text-charcoal mb-2">{t('ramadan.steps.guests')}</div>
-            <GuestCountPicker value={guestCount} onChange={onGuestCountChange} disabled={busy} />
+          <div className="rounded-xl bg-porcelain border border-warm-taupe p-3 space-y-3">
+            <div>
+              <div className="text-xs font-bold text-charcoal mb-2">{t('ramadan.steps.guests')}</div>
+              <GuestCountPicker value={guestCount} onChange={onGuestCountChange} disabled={busy} />
+            </div>
+            <div>
+              <label htmlFor="ramadan-name" className="pawtx-label">{t('ramadan.details.name')}</label>
+              <input
+                id="ramadan-name"
+                className="pawtx-field"
+                autoComplete="name"
+                maxLength={120}
+                value={name}
+                disabled={busy}
+                onChange={(e) => onDetailsChange(e.target.value, phone)}
+              />
+            </div>
+            <div>
+              <label htmlFor="ramadan-phone" className="pawtx-label">{t('ramadan.details.phone')}</label>
+              <input
+                id="ramadan-phone"
+                type="tel"
+                className="pawtx-field"
+                autoComplete="tel"
+                maxLength={40}
+                value={phone}
+                disabled={busy}
+                onChange={(e) => onDetailsChange(name, e.target.value)}
+              />
+            </div>
+            <p className="text-xs text-charcoal">{t('ramadan.details.hint')}</p>
           </div>
         )}
 
@@ -126,7 +161,9 @@ export const RamadanDayPanel: React.FC<RamadanDayPanelProps> = ({
                 {holders?.get(s.slot) && (
                   <div className="text-xs font-bold text-ramadan-navy mt-0.5">
                     {holders.get(s.slot)!.name}
-                    <span className="font-normal text-charcoal"> · {holders.get(s.slot)!.login}</span>
+                    {holders.get(s.slot)!.phone && (
+                      <span className="font-normal text-charcoal"> · {holders.get(s.slot)!.phone}</span>
+                    )}
                   </div>
                 )}
                 <div className="text-xs text-charcoal flex items-center gap-1 mt-0.5">

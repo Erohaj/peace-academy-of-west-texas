@@ -412,6 +412,9 @@ export interface Database {
       // access (has_ramadan_access) and writable only by admins, except
       // reservations, which only the two functions below write.
       ramadan_settings: {
+        // shared_password_hash is deliberately absent: SELECT on this table is
+        // granted column by column without it, so `select('*')` is refused.
+        // Read with RAMADAN_SETTINGS_COLUMNS (src/lib/api/ramadan.ts).
         Row: {
           id: boolean;
           first_fasting_day: string;
@@ -420,6 +423,7 @@ export interface Database {
           default_slot_guests: number[];
           allow_volunteer_cancel: boolean;
           cancel_cutoff_hours: number;
+          password_version: number;
           updated_at: string;
           updated_by: string | null;
         };
@@ -491,7 +495,10 @@ export interface Database {
           id: string;
           day: string;
           slot: number;
+          /** The browser's auth user (usually anonymous), not a profile. */
           user_id: string;
+          volunteer_name: string;
+          volunteer_phone: string | null;
           guests: number;
           invite_note: string | null;
           created_at: string;
@@ -502,33 +509,6 @@ export interface Database {
         Insert: never;
         Update: {
           invite_note?: string | null;
-        };
-        Relationships: [
-          {
-            foreignKeyName: 'ramadan_reservations_user_id_fkey';
-            columns: ['user_id'];
-            referencedRelation: 'profiles';
-            referencedColumns: ['id'];
-          }
-        ];
-      };
-
-      ramadan_access: {
-        Row: {
-          email: string;
-          allowed: boolean;
-          note: string | null;
-          created_at: string;
-          created_by: string | null;
-        };
-        Insert: {
-          email: string;
-          allowed?: boolean;
-          note?: string | null;
-        };
-        Update: {
-          allowed?: boolean;
-          note?: string | null;
         };
         Relationships: [];
       };
@@ -1168,12 +1148,24 @@ export interface Database {
         Returns: { day: string; slot: number; mine: boolean }[];
       };
       reserve_ramadan_slot: {
-        Args: { p_day: string; p_slot: number; p_guests: number };
+        Args: { p_day: string; p_slot: number; p_guests: number; p_name: string; p_phone?: string | null };
         Returns: Database['public']['Tables']['ramadan_reservations']['Row'];
       };
       cancel_ramadan_reservation: {
         Args: { p_id: string };
         Returns: undefined;
+      };
+      unlock_ramadan_calendar: {
+        Args: { p_password: string };
+        Returns: boolean;
+      };
+      admin_set_ramadan_password: {
+        Args: { p_password: string };
+        Returns: undefined;
+      };
+      ramadan_password_status: {
+        Args: Record<string, never>;
+        Returns: { is_set: boolean; password_version: number; browsers_in: number }[];
       };
       signup_event_volunteer: {
         Args: {

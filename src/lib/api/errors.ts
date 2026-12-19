@@ -50,6 +50,12 @@ const SQLSTATE_TO_ACTION_ERROR: Record<string, ActionError> = {
   PA030: 'ramadan_reservations_in_the_way',
   PA031: 'ramadan_reservation_not_found',
   PA032: 'ramadan_invalid_guest_count',
+  PA033: 'ramadan_not_open',
+  // Ten wrong passwords in fifteen minutes: the same "wait and try again" as
+  // Supabase Auth's own throttling.
+  PA034: 'rate_limited',
+  PA035: 'ramadan_invalid_name',
+  PA036: 'ramadan_invalid_password',
   // A shift signup that would exceed spots_total trips the
   // shifts_not_overbooked CHECK constraint inside the sync trigger.
   '23514': 'shift_full',
